@@ -200,7 +200,7 @@
         <span id="about-version" class="version-label" hidden></span>
       </div>
       <p id="update-status" role="status">正在读取版本信息…</p>
-      <div class="update-progress" id="update-progress-wrap" hidden>
+      <div class="download-progress" id="update-progress-wrap" hidden>
         <progress id="update-progress" max="100" aria-label="更新下载进度"></progress>
         <span id="update-progress-label" class="field-hint" aria-hidden="true"></span>
       </div>
@@ -272,14 +272,19 @@
       <select id="asr-local-model" aria-describedby="asr-model-use asr-model-capabilities" hidden disabled>
         <option value="sensevoice">SenseVoice · 粤语、日语、韩语</option>
         <option value="paraformer">Paraformer · 普通话及多种方言</option>
+        <option value="qwen3-asr">Qwen3-ASR 0.6B · 多语言和方言</option>
       </select>
       <div id="asr-local-settings" hidden>
         <label for="asr-model-dir">模型保存位置</label>
         <input id="asr-model-dir" readonly spellcheck="false">
         <p id="asr-model-use" class="field-hint"></p>
-        <p id="asr-model-capabilities" class="field-hint">这里提供的两个模型均可按字词定位回听。当前两种本机模式的发言人均需手动标注。</p>
+        <p id="asr-model-capabilities" class="field-hint"></p>
         <button id="asr-model-download" type="button" hidden></button>
         <p id="asr-download-status" class="field-hint" role="status"></p>
+        <div class="download-progress" id="asr-download-progress-wrap" hidden>
+          <progress id="asr-download-progress" max="100" aria-label="模型下载进度"></progress>
+          <span class="field-hint" id="asr-download-progress-label"></span>
+        </div>
         <p class="field-hint">Windows 可通过声记离线安装包取得本机转录组件。</p>
       </div>
       <div id="asr-key-field" class="model-key-field" hidden>

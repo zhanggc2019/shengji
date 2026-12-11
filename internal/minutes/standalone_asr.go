@@ -118,7 +118,7 @@ func (a *App) transcribe(ctx context.Context, config Settings, filename, languag
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
-	if config.ASRProvider == "sherpa" && !hasLocalModel(config.ASRModelDir) {
+	if config.ASRProvider == "sherpa" && !hasLocalModel(config.ASRModel, config.ASRModelDir) {
 		config.ASRModelDir = a.resolveLocalModelDir(config.ASRModel, config)
 		if config.ASRModelDir == "" {
 			return nil, 0, errors.New("请先在「模型设置」下载本机转录模型")

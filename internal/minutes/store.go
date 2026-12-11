@@ -154,7 +154,12 @@ func Open(root string, capture Capture, ai AI) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", filepath.Join(root, "oddminutes.sqlite3"))
+	databasePath, err := prepareLibraryDatabase(root)
+	if err != nil {
+		lock.Close()
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", databasePath)
 	if err != nil {
 		lock.Close()
 		return nil, err

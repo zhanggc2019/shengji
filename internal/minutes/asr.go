@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/zhanggc2019/shengji/internal/asrmodel"
 )
 
 // ASRProfile supplies the connection defaults displayed by both user interfaces.
@@ -73,6 +75,8 @@ func sourceForSettings(config Settings) *TranscriptionSource {
 			model = "SenseVoice"
 		case "paraformer":
 			model = "Paraformer"
+		case asrmodel.Qwen3:
+			model = "Qwen3-ASR 0.6B"
 		}
 	}
 	source.Label = provider + " · " + model

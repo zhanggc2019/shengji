@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 	"unicode"
 
+	"github.com/zhanggc2019/shengji/internal/asrmodel"
 	"github.com/zhanggc2019/shengji/internal/configenv"
 )
 
@@ -21,9 +23,13 @@ func TestSherpaOfficialModels(t *testing.T) {
 	for _, entry := range []struct{ family, modelEnv, wavEnv string }{
 		{"sensevoice", "SHENGJI_SENSEVOICE_DIR", "SHENGJI_SENSEVOICE_WAV"},
 		{"paraformer", "SHENGJI_PARAFORMER_DIR", "SHENGJI_PARAFORMER_WAV"},
+		{asrmodel.Qwen3, "SHENGJI_QWEN3_ASR_DIR", "SHENGJI_QWEN3_ASR_WAV"},
 	} {
 		t.Run(entry.family, func(t *testing.T) {
 			dir, wav := configenv.Get(entry.modelEnv), configenv.Get(entry.wavEnv)
+			if entry.family == asrmodel.Qwen3 && dir == "" && wav == "" {
+				t.Skip("set SHENGJI_QWEN3_ASR_DIR and SHENGJI_QWEN3_ASR_WAV to exercise Qwen3-ASR")
+			}
 			if dir == "" || wav == "" || provider.NativeASR == "" {
 				t.Fatal("set the official model, sample WAV and worker paths")
 			}
@@ -65,7 +71,7 @@ func TestSherpaOfficialModels(t *testing.T) {
 			}
 			path := "/api/meetings/" + meeting.ID
 			call(t, h, "POST", path+"/jobs/transcription", map[string]string{"language": "zh"}, 202)
-			meeting = waitJob(t, h, path, "completed")
+			meeting = waitJobWithin(t, h, path, "completed", 3*time.Minute)
 			if source := meeting.TranscriptionSource; source == nil || source.Provider != "sherpa" || source.Model != entry.family {
 				t.Fatalf("incorrect local transcript model: %+v", source)
 			}
@@ -84,7 +90,7 @@ func TestSherpaOfficialModels(t *testing.T) {
 					}
 				}
 			}
-			if chinese < 2 || words < 1 {
+			if chinese < 2 || (entry.family != asrmodel.Qwen3 && words < 1) {
 				t.Fatalf("model did not return timed Chinese transcription for the reference sample: %+v", meeting.Segments)
 			}
 			t.Logf("segments=%d chinese_characters=%d timed_tokens=%d", len(meeting.Segments), chinese, words)

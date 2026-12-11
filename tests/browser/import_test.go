@@ -170,23 +170,28 @@ func checkModelChoices(t *testing.T, page pw.Page) {
 	must(t, expect(role(dialog, "button", "下载 SenseVoice 模型", true)).ToBeEnabled())
 	hint, capabilities := dialog.Locator("#asr-model-use"), dialog.Locator("#asr-model-capabilities")
 	must(t, expect(hint).ToContainText("粤语、日语或韩语"))
-	must(t, expect(capabilities).ToContainText("两个模型均可按字词定位回听"))
-	must(t, expect(capabilities).ToContainText("发言人均需手动标注"))
+	must(t, expect(capabilities).ToContainText("按字词定位回听"))
+	must(t, expect(capabilities).ToContainText("发言人需手动标注"))
 
 	selectValue(t, model, "paraformer")
-	download := role(dialog, "button", "下载 Paraformer 模型", true)
 	must(t, expect(location).ToHaveValue(regexp.MustCompile(`[/\\]models[/\\]paraformer$`)))
 	must(t, expect(hint).ToContainText("普通话、河南话、天津话或四川话"))
+	must(t, expect(role(dialog, "button", "下载 Paraformer 模型", true)).ToBeEnabled())
+	selectValue(t, model, "qwen3-asr")
+	download := role(dialog, "button", "下载 Qwen3-ASR 0.6B 模型", true)
+	must(t, expect(location).ToHaveValue(regexp.MustCompile(`[/\\]models[/\\]qwen3-asr$`)))
+	must(t, expect(hint).ToContainText("838 MiB"))
+	must(t, expect(capabilities).ToContainText("按片段定位回听"))
 	directory, err := location.InputValue()
 	must(t, err)
-	const modelsRoute = "**/api/asr/models/paraformer"
+	const modelsRoute = "**/api/asr/models/qwen3-asr"
 	var installed atomic.Bool
 	must(t, page.Route(modelsRoute, func(route pw.Route) {
 		status := "downloading"
 		if route.Request().Method() == http.MethodGet && installed.Load() {
 			status = "ready"
 		}
-		body, err := json.Marshal(map[string]string{"state": status, "directory": directory})
+		body, err := json.Marshal(map[string]any{"state": status, "directory": directory, "stage": "archive", "received": 50 << 20, "total": 200 << 20})
 		if err != nil {
 			t.Errorf("model status fixture: %v", err)
 		}
@@ -196,16 +201,19 @@ func checkModelChoices(t *testing.T, page pw.Page) {
 	}))
 	defer page.Unroute(modelsRoute)
 	must(t, download.Click())
-	must(t, expect(dialog.Locator("#asr-download-status")).ToContainText("正在下载并安装"))
+	must(t, expect(dialog.Locator("#asr-download-status")).ToContainText("正在下载模型"))
+	must(t, expect(dialog.Locator("#asr-download-progress")).ToHaveAttribute("value", "25"))
+	must(t, expect(dialog.Locator("#asr-download-progress-label")).ToHaveText("25% · 50.0 MiB / 200.0 MiB"))
 	must(t, expect(download).ToBeDisabled())
 	installed.Store(true)
 	must(t, expect(dialog.Locator("#asr-download-status")).ToHaveText("模型已就绪。"))
+	must(t, expect(dialog.Locator("#asr-download-progress-wrap")).ToBeHidden())
 	must(t, expect(download).ToBeHidden())
 	must(t, role(dialog, "button", "保存", true).Click())
 	must(t, expect(dialog).ToBeHidden())
 	must(t, expect(page.Locator("#notice")).ToContainText("模型设置已保存"))
 	openSettings(t, page)
-	must(t, expect(model).ToHaveValue("paraformer"))
+	must(t, expect(model).ToHaveValue("qwen3-asr"))
 	selectValue(t, provider, "openai")
 	must(t, expect(location).ToBeHidden())
 	must(t, role(dialog, "button", "取消", true).Click())

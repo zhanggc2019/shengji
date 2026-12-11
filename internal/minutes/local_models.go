@@ -4,32 +4,38 @@ import (
 	"archive/tar"
 	"compress/bzip2"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/zhanggc2019/shengji/internal/asrmodel"
 )
 
 const (
-	localModelFile   = "model.int8.onnx"
-	localTokensFile  = "tokens.txt"
-	maxModelDownload = 512 << 20
-	maxModelArchive  = 2 << 30
+	localModelFile     = "model.int8.onnx"
+	localTokensFile    = "tokens.txt"
+	maxModelDownload   = 512 << 20
+	maxArchiveDownload = 1 << 30
+	maxModelArchive    = 2 << 30
 )
 
 type localModelSource struct {
 	model, tokens string
 	archives      []string
+	archiveFiles  []string
+	archiveDigest string
 }
 
 const senseVoiceRepo = "https://www.modelscope.cn/api/v1/models/WEAAEW/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/repo"
 const paraformerArchive = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-paraformer-zh-2023-09-14.tar.bz2"
+const qwen3Archive = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2"
 
 var localModelSources = map[string]localModelSource{
 	"sensevoice": {
@@ -37,12 +43,24 @@ var localModelSources = map[string]localModelSource{
 		tokens: senseVoiceRepo + "?Revision=6652fb804909a130d070d533690dd578e983784d&FilePath=tokens.txt",
 	},
 	"paraformer": {archives: []string{paraformerArchive, "https://gh-proxy.com/" + paraformerArchive}},
+	asrmodel.Qwen3: {
+		archives:      []string{qwen3Archive, "https://gh-proxy.com/" + qwen3Archive},
+		archiveFiles:  asrmodel.Qwen3Files(),
+		archiveDigest: "393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96",
+	},
 }
 
 type localModelStatus struct {
 	Directory string `json:"directory"`
 	State     string `json:"state"`
 	Error     string `json:"error,omitempty"`
+	modelDownloadProgress
+}
+
+type modelDownloadProgress struct {
+	Stage    string `json:"stage,omitempty"`
+	Received int64  `json:"received,omitempty"`
+	Total    int64  `json:"total,omitempty"`
 }
 
 // managedModelDir locates each model under the persistent library directory.
@@ -50,19 +68,16 @@ func (a *App) managedModelDir(model string) string {
 	return filepath.Join(a.dir, "models", model)
 }
 
-// hasLocalModel checks that both the recognizer and its vocabulary are present.
-func hasLocalModel(dir string) bool {
+// hasLocalModel checks the files needed by the selected recognizer.
+func hasLocalModel(model, dir string) bool {
 	if strings.TrimSpace(dir) == "" {
 		return false
 	}
-	return modelFilePresent(dir, localTokensFile) &&
-		(modelFilePresent(dir, localModelFile) || modelFilePresent(dir, "model.onnx"))
-}
-
-// modelFilePresent excludes directories and empty files left by interrupted copies.
-func modelFilePresent(dir, name string) bool {
-	file, err := os.Stat(filepath.Join(dir, name))
-	return err == nil && file.Mode().IsRegular() && file.Size() > 0
+	if model == asrmodel.Qwen3 {
+		return asrmodel.MissingQwen3File(dir) == ""
+	}
+	return asrmodel.FilePresent(dir, localTokensFile) &&
+		(asrmodel.FilePresent(dir, localModelFile) || asrmodel.FilePresent(dir, "model.onnx"))
 }
 
 // resolveLocalModelDir prefers the fixed directory and reuses a configured package from earlier versions.
@@ -70,10 +85,10 @@ func (a *App) resolveLocalModelDir(model string, config Settings) string {
 	if _, ok := localModelSources[model]; !ok {
 		return ""
 	}
-	if dir := a.managedModelDir(model); hasLocalModel(dir) {
+	if dir := a.managedModelDir(model); hasLocalModel(model, dir) {
 		return dir
 	}
-	if config.ASRProvider == "sherpa" && config.ASRModel == model && hasLocalModel(config.ASRModelDir) {
+	if config.ASRProvider == "sherpa" && config.ASRModel == model && hasLocalModel(model, config.ASRModelDir) {
 		return config.ASRModelDir
 	}
 	return ""
@@ -116,7 +131,13 @@ func (a *App) downloadLocalModel(model, dir string, source localModelSource) {
 	defer a.modelWorkers.Done()
 	ctx, cancel := context.WithTimeout(a.ctx, 45*time.Minute)
 	defer cancel()
-	err := installLocalModel(ctx, dir, source)
+	err := installLocalModel(ctx, dir, source, func(progress modelDownloadProgress) {
+		a.modelMu.Lock()
+		status := a.modelDownloads[model]
+		status.modelDownloadProgress = progress
+		a.modelDownloads[model] = status
+		a.modelMu.Unlock()
+	})
 	a.modelMu.Lock()
 	defer a.modelMu.Unlock()
 	delete(a.modelDownloads, model)
@@ -128,7 +149,7 @@ func (a *App) downloadLocalModel(model, dir string, source localModelSource) {
 }
 
 // installLocalModel stages all required files before publishing them to the persistent model directory.
-func installLocalModel(ctx context.Context, dir string, source localModelSource) error {
+func installLocalModel(ctx context.Context, dir string, source localModelSource, report func(modelDownloadProgress)) error {
 	parent := filepath.Dir(dir)
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return err
@@ -138,17 +159,23 @@ func installLocalModel(ctx context.Context, dir string, source localModelSource)
 		return err
 	}
 	defer os.RemoveAll(stage)
+	files := source.archiveFiles
+	if len(files) == 0 {
+		files = []string{localModelFile, localTokensFile}
+	}
 	if len(source.archives) != 0 {
 		for _, address := range source.archives {
-			err = fetchModel(ctx, address, func(body io.Reader) error { return extractModelArchive(stage, body) })
+			err = fetchModel(ctx, address, "archive", report, func(body io.Reader) error {
+				return extractModelArchive(stage, body, files, source.archiveDigest)
+			})
 			if err == nil || ctx.Err() != nil {
 				break
 			}
 		}
 	} else {
-		err = fetchModel(ctx, source.model, func(body io.Reader) error { return writeModelFile(stage, localModelFile, body) })
+		err = fetchModel(ctx, source.model, "model", report, func(body io.Reader) error { return writeModelFile(stage, localModelFile, body) })
 		if err == nil {
-			err = fetchModel(ctx, source.tokens, func(body io.Reader) error { return writeModelFile(stage, localTokensFile, body) })
+			err = fetchModel(ctx, source.tokens, "tokens", report, func(body io.Reader) error { return writeModelFile(stage, localTokensFile, body) })
 		}
 	}
 	if err != nil {
@@ -157,27 +184,38 @@ func installLocalModel(ctx context.Context, dir string, source localModelSource)
 	if err = ctx.Err(); err != nil {
 		return err
 	}
+	report(modelDownloadProgress{Stage: "installing"})
 	if _, err = os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 		return os.Rename(stage, dir)
 	} else if err != nil {
 		return err
 	}
 	// Keep optional files, such as a user-supplied VAD model, when repairing a package.
-	files := []string{localModelFile, localTokensFile}
-	if modelFilePresent(dir, localTokensFile) {
-		// Install the missing asset last so the model stays unavailable until the repair completes.
-		files[0], files[1] = files[1], files[0]
-	}
+	var existing, missing []string
 	for _, name := range files {
-		if err = os.Rename(filepath.Join(stage, name), filepath.Join(dir, name)); err != nil {
+		if asrmodel.FilePresent(dir, name) {
+			existing = append(existing, name)
+		} else {
+			missing = append(missing, name)
+		}
+	}
+	// Install missing assets last so the model stays unavailable until the repair completes.
+	for _, name := range append(existing, missing...) {
+		destination := filepath.Join(dir, name)
+		if err = os.MkdirAll(filepath.Dir(destination), 0700); err != nil {
+			return err
+		}
+		if err = os.Rename(filepath.Join(stage, name), destination); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// fetchModel streams a bounded response from the built-in download source.
-func fetchModel(ctx context.Context, address string, consume func(io.Reader) error) error {
+// fetchModel reports network bytes before handing the response to the model writer or archive decoder.
+func fetchModel(ctx context.Context, address, stage string, report func(modelDownloadProgress), consume func(io.Reader) error) error {
+	progress := modelDownloadProgress{Stage: stage}
+	report(progress)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return err
@@ -190,17 +228,55 @@ func fetchModel(ctx context.Context, address string, consume func(io.Reader) err
 	if resp.StatusCode != http.StatusOK || strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
 		return fmt.Errorf("模型下载响应无效: %s", resp.Status)
 	}
-	if resp.ContentLength > maxModelDownload {
+	limit := int64(maxModelDownload)
+	if stage == "archive" {
+		limit = maxArchiveDownload
+	}
+	if resp.ContentLength > limit {
 		return errors.New("模型下载超过大小限制")
 	}
-	return consume(io.LimitReader(resp.Body, maxModelDownload+1))
+	progress.Total = max(0, resp.ContentLength)
+	report(progress)
+	reader := &modelProgressReader{Reader: io.LimitReader(resp.Body, limit+1), progress: progress, report: report}
+	if err := consume(reader); err != nil {
+		return err
+	}
+	if reader.progress.Received > limit {
+		return errors.New("模型下载超过大小限制")
+	}
+	return nil
 }
 
-// extractModelArchive copies only the expected model files to predetermined local names.
-func extractModelArchive(dir string, body io.Reader) error {
+type modelProgressReader struct {
+	io.Reader
+	progress modelDownloadProgress
+	report   func(modelDownloadProgress)
+	last     time.Time
+}
+
+// Read updates the first and final byte counts promptly and coalesces intermediate updates.
+func (r *modelProgressReader) Read(buffer []byte) (int, error) {
+	count, err := r.Reader.Read(buffer)
+	r.progress.Received += int64(count)
+	if err != nil || r.progress.Received == r.progress.Total || time.Since(r.last) >= 250*time.Millisecond {
+		r.report(r.progress)
+		r.last = time.Now()
+	}
+	return count, err
+}
+
+// extractModelArchive stages only the required files and verifies a pinned archive digest when provided.
+func extractModelArchive(dir string, body io.Reader, files []string, digest string) error {
+	hash := sha256.New()
+	if digest != "" {
+		body = io.TeeReader(body, hash)
+	}
 	decoded := &io.LimitedReader{R: bzip2.NewReader(body), N: maxModelArchive + 1}
 	archive := tar.NewReader(decoded)
-	var modelFound, tokensFound bool
+	required := make(map[string]bool, len(files))
+	for _, name := range files {
+		required[name] = true
+	}
 	for {
 		entry, err := archive.Next()
 		if errors.Is(err, io.EOF) {
@@ -209,36 +285,51 @@ func extractModelArchive(dir string, body io.Reader) error {
 		if err != nil {
 			return err
 		}
-		name := path.Base(entry.Name)
-		if entry.Typeflag != tar.TypeReg || (name != localModelFile && name != localTokensFile) {
+		name := strings.TrimPrefix(entry.Name, "./")
+		if !required[name] {
+			// Published archives wrap the model in one top-level directory.
+			_, name, _ = strings.Cut(name, "/")
+		}
+		if entry.Typeflag != tar.TypeReg || !required[name] {
 			continue
 		}
 		if err := writeModelFile(dir, name, archive); err != nil {
 			return err
 		}
-		modelFound = modelFound || name == localModelFile
-		tokensFound = tokensFound || name == localTokensFile
+		delete(required, name)
 	}
 	if _, err := io.Copy(io.Discard, decoded); err != nil {
 		return err
 	}
-	if !modelFound || !tokensFound || decoded.N == 0 {
+	if len(required) != 0 || decoded.N == 0 {
 		return errors.New("模型压缩包不完整或超过解压大小限制")
+	}
+	if digest != "" {
+		if _, err := io.Copy(io.Discard, body); err != nil {
+			return err
+		}
+		if fmt.Sprintf("%x", hash.Sum(nil)) != digest {
+			return errors.New("模型压缩包 SHA-256 校验失败")
+		}
 	}
 	return nil
 }
 
 // writeModelFile writes a complete nonempty model asset into the staging directory.
 func writeModelFile(dir, name string, body io.Reader) error {
-	file, err := os.Create(filepath.Join(dir, name))
+	destination := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(destination), 0700); err != nil {
+		return err
+	}
+	file, err := os.Create(destination)
 	if err != nil {
 		return err
 	}
-	size, copyErr := io.Copy(file, io.LimitReader(body, maxModelDownload+1))
+	size, copyErr := io.Copy(file, io.LimitReader(body, maxArchiveDownload+1))
 	if err := errors.Join(copyErr, file.Close()); err != nil {
 		return err
 	}
-	if size == 0 || size > maxModelDownload {
+	if size == 0 || size > maxArchiveDownload {
 		return errors.New("模型文件大小无效")
 	}
 	return nil

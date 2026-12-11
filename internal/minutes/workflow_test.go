@@ -88,11 +88,20 @@ func getMeeting(t *testing.T, h http.Handler, path string) Meeting {
 // waitJob waits for the worker's persisted terminal state.
 func waitJob(t *testing.T, h http.Handler, path, want string) Meeting {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	return waitJobWithin(t, h, path, want, 5*time.Second)
+}
+
+// waitJobWithin allows native inference more time than the fixture-backed workflow tests.
+func waitJobWithin(t *testing.T, h http.Handler, path, want string, timeout time.Duration) Meeting {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		m := getMeeting(t, h, path)
 		if len(m.Jobs) > 0 && m.Jobs[0].State == want {
 			return m
+		}
+		if len(m.Jobs) > 0 && m.Jobs[0].State == "failed" {
+			t.Fatalf("%s failed: %s", path, m.Jobs[0].Error)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

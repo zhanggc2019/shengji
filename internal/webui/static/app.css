@@ -323,8 +323,9 @@ dialog textarea, dialog input, dialog select { min-width: 0; }
 #update-status[data-tone="error"] { color: var(--red); }
 .update-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .update-actions:not(:has(:is(button, a):not([hidden]))) { display: none; }
-.update-progress { display: flex; align-items: center; gap: 10px; }
-#update-progress { flex: 1; min-width: 0; height: 8px; accent-color: var(--accent); }
+.download-progress { display: flex; align-items: center; gap: 10px; }
+.download-progress progress { flex: 1; min-width: 0; height: 8px; accent-color: var(--accent); }
+.download-progress span { font-variant-numeric: tabular-nums; }
 .about-footer { margin-top: 16px; }
 .project-links { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 14px; }
 .project-links a { color: var(--secondary); font: var(--caption-type) var(--ui-font); text-underline-offset: 3px; }

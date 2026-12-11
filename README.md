@@ -12,7 +12,7 @@
 | Windows x64 离线版 | `Shengji-amd64-offline-installer.exe` | Intel 或 AMD x64 电脑。额外内置 Sherpa-ONNX，本机转录需要另行下载模型文件。 |
 | Windows ARM64 版 | `Shengji-arm64-installer.exe` | Windows on ARM 电脑。适用范围与普通版相同。 |
 
-两种 x64 安装包的界面和录音功能相同。想用 SenseVoice 或 Paraformer 在电脑上转录，直接选离线版。Windows 桌面端需要 WebView2，安装包带有运行时引导器，目前安装包未签名。
+两种 x64 安装包的界面和录音功能相同。想在本机使用 SenseVoice、Paraformer 或 Qwen3-ASR 0.6B，选择离线版。Windows 桌面端需要 WebView2，安装包带有运行时引导器，目前安装包未签名。
 
 安装时可选择「创建桌面快捷方式」，首次安装默认勾选，升级时沿用上次的选择。卸载会移除安装程序创建的桌面快捷方式。
 
@@ -23,7 +23,7 @@
 - **同类型升级。** 更新匹配本机 CPU 架构和当前的普通版或离线版。检查和下载需要连接 GitHub。后台任务会在重启后继续。
 - **手动换装。** 从托盘退出声记，再用另一种安装包覆盖同一安装目录。例如用离线版覆盖普通版，之后就按离线版检查更新。
 
-Windows 默认会议库位于 `%LOCALAPPDATA%\Shengji`，也可通过 `--data-dir` 指定其他目录。升级、换装和卸载会保留会议库。安装前请先保存工作台里正在编辑的文字。
+Windows 默认会议库位于 `%LOCALAPPDATA%\Shengji`，也可通过 `--data-dir` 指定其他目录。数据库文件名为 `shengji.sqlite3`。新版首次打开含 `oddminutes.sqlite3` 的会议库时会自动迁移文件名。升级、换装和卸载会保留会议库。安装前请先保存工作台里正在编辑的文字。
 
 旧版声记使用的会议库仍在原处。在 `Shengji.exe` 所在目录打开 PowerShell，可以显式打开旧库：
 
@@ -58,9 +58,9 @@ Windows 默认会议库位于 `%LOCALAPPDATA%\Shengji`，也可通过 `--data-di
 
 新建会议库默认选择本机 SenseVoice。离线版装好后，按这三步配置模型：
 
-1. 打开「模型设置 → 转录」，选择「本机转录（离线）」和所需模型。粤语、日语或韩语优先试 SenseVoice。普通话、河南话、天津话或四川话可优先试 Paraformer。
-2. 点击「下载模型」。声记会自动下载并安装，完成后显示「模型已就绪」。点击「保存」应用所选模型。Windows 默认保存到 `%LOCALAPPDATA%\Shengji\models\sensevoice` 或 `%LOCALAPPDATA%\Shengji\models\paraformer`，具体路径见「模型保存位置」。用 `--data-dir` 启动时，模型保存在该目录下的 `models` 中。升级和卸载会保留这些模型文件。
-3. 使用声记录下的音频，或导入 16 位单声道 PCM WAV，再点击「生成转录」。这两种模型支持按字词定位回听，发言人需要手动标注。
+1. 打开「模型设置 → 转录」，选择「本机转录（离线）」和所需模型。粤语、日语或韩语可选 SenseVoice，普通话及多种方言可选 Paraformer。Qwen3-ASR 0.6B 支持多语言和方言，INT8 模型包约 838 MiB。
+2. 点击「下载模型」。声记会显示进度并自动安装，完成后显示「模型已就绪」。点击「保存」应用所选模型。Windows 默认保存在 `%LOCALAPPDATA%\Shengji\models` 下，使用 `--data-dir` 时保存在对应会议库的 `models` 目录。「模型保存位置」会显示具体路径，升级和卸载会保留模型文件。
+3. 使用声记录下的音频，或导入 16 位单声道 PCM WAV，再点击「生成转录」。下载完成后即可断网使用。SenseVoice 和 Paraformer 支持按字词定位回听，Qwen3-ASR 0.6B 支持按片段定位回听。本机转录的发言人需要手动标注。
 
 需要按语音段切分时，可把 Silero VAD 模型放进同一目录，用于 16 kHz 音频。[Silero VAD 模型](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx)
 

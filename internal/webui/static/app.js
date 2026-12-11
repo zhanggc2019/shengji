@@ -23,6 +23,11 @@ const localModelHelp = new Map([
     name: "Paraformer",
     scenario: "以普通话、河南话、天津话或四川话为主的录音优先选 Paraformer。它也支持英语。",
   }],
+  ["qwen3-asr", {
+    name: "Qwen3-ASR 0.6B",
+    scenario: "支持普通话、粤语、英语和多种方言。INT8 模型包约 838 MiB，下载后可离线转录。",
+    capabilities: "支持按片段定位回听。发言人需手动标注。",
+  }],
 ]);
 let noticeTimeout;
 let importQueue = [];
@@ -761,11 +766,13 @@ function updateLocalModelHelp() {
   if (!info) return;
   $("asr-model").value = model;
   $("asr-model-use").textContent = info.scenario;
+  $("asr-model-capabilities").textContent = info.capabilities || "支持按字词定位回听。发言人需手动标注。";
   const download = $("asr-model-download");
   download.textContent = "下载 " + info.name + " 模型";
   download.hidden = true;
   $("asr-model-dir").value = "";
   $("asr-download-status").textContent = "正在检查本机模型…";
+  $("asr-download-progress-wrap").hidden = true;
   void refreshLocalModel();
 }
 
@@ -784,13 +791,39 @@ async function refreshLocalModel(start = false) {
     $("asr-model-dir").value = status.directory;
     download.hidden = ready;
     download.disabled = downloading;
-    message.textContent = downloading ? "正在下载并安装，可关闭此窗口。" : ready ? "模型已就绪。" : status.error || "下载后将自动安装到此位置。";
+    if (downloading) renderLocalModelProgress(status);
+    else {
+      message.textContent = ready ? "模型已就绪。" : status.error || "下载后将自动安装到此位置。";
+      $("asr-download-progress-wrap").hidden = true;
+    }
     if (downloading) modelStatusTimer = window.setTimeout(refreshLocalModel, 1000);
   } catch (error) {
     if (request !== modelStatusRequest) return;
     download.hidden = false;
     download.disabled = false;
     message.textContent = error.message;
+    $("asr-download-progress-wrap").hidden = true;
+  }
+}
+
+// renderLocalModelProgress shows the actual transfer size for the current model asset.
+function renderLocalModelProgress({stage, received = 0, total = 0}) {
+  const action = stage === "installing" ? "正在安装模型" : stage === "tokens" ? "正在下载词表" : "正在下载模型";
+  const message = $("asr-download-status");
+  const text = action + "，可关闭此窗口。";
+  if (message.textContent !== text) message.textContent = text;
+
+  $("asr-download-progress-wrap").hidden = stage === "installing";
+  const progress = $("asr-download-progress");
+  const label = $("asr-download-progress-label");
+  const size = (bytes) => bytes >= 1024 ** 2 ? (bytes / 1024 ** 2).toFixed(1) + " MiB" : Math.round(bytes / 1024) + " KiB";
+  if (total > 0) {
+    const percent = Math.min(100, Math.floor(100 * received / total));
+    progress.value = percent;
+    label.textContent = percent + "% · " + size(received) + " / " + size(total);
+  } else {
+    progress.removeAttribute("value");
+    label.textContent = received > 0 ? "已下载 " + size(received) : "";
   }
 }
 

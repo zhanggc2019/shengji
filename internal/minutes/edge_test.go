@@ -333,7 +333,7 @@ func TestUpgradeSettingsV1(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.Close()
-	old, err := sql.Open("sqlite", filepath.Join(root, "oddminutes.sqlite3"))
+	old, err := sql.Open("sqlite", filepath.Join(root, libraryDatabase))
 	if err != nil {
 		t.Fatal(err)
 	}

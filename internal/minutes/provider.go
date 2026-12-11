@@ -58,7 +58,7 @@ func validateSettings(c Settings) error {
 		addresses = append(addresses, c.ASRURL)
 	case "sherpa":
 		if _, ok := localModelSources[c.ASRModel]; !ok {
-			return errors.New("请选择 SenseVoice 或 Paraformer")
+			return errors.New("请选择受支持的本机转录模型")
 		}
 	default:
 		return errors.New("请选择转录服务")
