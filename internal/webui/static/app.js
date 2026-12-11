@@ -4,7 +4,16 @@ const $ = (id) => document.getElementById(id);
 const panelNames = ["transcript", "summary", "notes"];
 const meetingPreference = "shengji.meeting";
 const maxImportFiles = 20;
+const maxAudioImportBytes = 500 * 1024 ** 2;
+const maxVideoImportBytes = 2 * 1024 ** 3;
 const videoExtension = /\.(?:mp4|mov|m4v|mkv|avi)$/i;
+const importFFmpegMessages = {
+  checking: "正在检测 FFmpeg…",
+  ready: "已检测到 FFmpeg，可以导入视频。",
+  missing: "运行声记的电脑尚未安装 FFmpeg。请按安装指引配置，再点击「重新检测」。",
+  unusable: "FFmpeg 无法启动。请按安装指引检查路径和版本，再点击「重新检测」。",
+  unknown: "暂时无法检测 FFmpeg。请确认声记仍在运行，再点击「重新检测」。",
+};
 const senseVoiceMirror = "https://www.modelscope.cn/api/v1/models/WEAAEW/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/repo";
 const localModelHelp = new Map([
   ["sensevoice", {
@@ -25,6 +34,9 @@ let noticeTimeout;
 let importQueue = [];
 let importFFmpeg = "checking";
 let ffmpegCheck;
+let appInfoRequest;
+let checkingUpdate = false;
+let updateTimer;
 const state = {
   id: "", meeting: null, list: [], query: "", page: 0, revision: -1, listVersion: 0,
   hasMeetings: false,
@@ -248,7 +260,9 @@ function renderASRStatus(config) {
   const model = service?.local ? localModelHelp.get(config.asr_model)?.name || config.asr_model : config.asr_model;
   const label = service?.local ? "本机离线" : service?.name || config.asr_provider;
   state.asrNeedsModel = Boolean(service?.local && !config.asr_model_dir?.trim());
-  $("active-asr").textContent = "转录：" + label + " · " + model + (state.asrNeedsModel ? "（待配置）" : "");
+  const status = $("active-asr");
+  status.textContent = "转录：" + label + " · " + model;
+  if (state.asrNeedsModel) status.append(" ", elem("span", "（待配置）", "asr-pending"));
   renderControls();
 }
 
@@ -784,9 +798,24 @@ function onSubmit(id, submit) {
   });
 }
 
-// canImportFile keeps video selections pending while the service lacks FFmpeg.
-function canImportFile({file}) {
-  return importFFmpeg === "ready" || !videoExtension.test(file.name);
+// importSizeError reports empty and oversized files before uploading them.
+function importSizeError(file) {
+  if (!file.size) return "文件为空。请确认录制已保存，再选择完整的文件。";
+  const video = videoExtension.test(file.name);
+  const limit = video ? maxVideoImportBytes : maxAudioImportBytes;
+  if (file.size <= limit) return "";
+  const bytesPerMiB = 1024 ** 2;
+  const size = file.size - limit < bytesPerMiB / 10
+    ? file.size.toLocaleString("zh-CN") + " 字节"
+    : (file.size / bytesPerMiB).toFixed(1) + " MiB";
+  return video
+    ? "视频大小为 " + size + "，超过 2 GiB 上限。请剪短视频后重新导入。"
+    : "音频大小为 " + size + "，超过 500 MiB 上限。请拆分音频后重新导入。";
+}
+
+// canImportFile skips oversized files and keeps videos pending while FFmpeg is unavailable.
+function canImportFile({file, sizeError}) {
+  return !sizeError && (importFFmpeg === "ready" || !videoExtension.test(file.name));
 }
 
 // showImportQueue renders available files, waiting videos and individual errors.
@@ -794,12 +823,13 @@ function showImportQueue() {
   const list = $("import-files");
   const count = importQueue.length;
   const available = importQueue.filter(canImportFile);
-  const waiting = count - available.length;
+  const waiting = importQueue.some((entry) => !entry.sizeError && !canImportFile(entry));
   list.replaceChildren(...importQueue.slice(0, maxImportFiles).map((entry) => {
-    if (!canImportFile(entry)) return elem("li", entry.file.name + " · 等待 FFmpeg");
-    const item = elem("li", undefined, entry.error ? "import-failure" : undefined);
+    const error = entry.sizeError || entry.error;
+    const item = elem("li", undefined, error ? "import-failure" : undefined);
     item.append(elem("span", entry.file.name));
-    if (entry.error) item.append(elem("small", "导入失败：" + entry.error));
+    const detail = error || (!canImportFile(entry) && (importFFmpegMessages[importFFmpeg] || importFFmpegMessages.unknown));
+    if (detail) item.append(elem("small", detail));
     return item;
   }));
   list.hidden = count === 0 || count > maxImportFiles;
@@ -823,14 +853,8 @@ async function checkImportTool() {
   if (ffmpegCheck) return ffmpegCheck;
   const status = $("ffmpeg-status");
   const recheck = $("ffmpeg-recheck");
-  const messages = {
-    ready: "已检测到 FFmpeg，可以导入视频。",
-    missing: "服务端尚未安装 FFmpeg。音频可以直接导入。",
-    unusable: "已找到 FFmpeg，但无法启动。请查看安装指引。",
-    unknown: "暂时无法检测 FFmpeg。请点击「重新检测」。",
-  };
   importFFmpeg = "checking";
-  status.textContent = "正在检测 FFmpeg…";
+  status.textContent = importFFmpegMessages.checking;
   recheck.disabled = true;
   showImportQueue();
   ffmpegCheck = api("/api/import/capabilities").then((result) => {
@@ -842,7 +866,7 @@ async function checkImportTool() {
   }).catch(() => {
     importFFmpeg = "unknown";
   }).finally(() => {
-    status.textContent = messages[importFFmpeg] || messages.unknown;
+    status.textContent = importFFmpegMessages[importFFmpeg] || importFFmpegMessages.unknown;
     $("ffmpeg-unusable-tip").hidden = importFFmpeg !== "unusable";
     recheck.disabled = false;
     ffmpegCheck = undefined;
@@ -866,11 +890,27 @@ function openImportDialog() {
 
 // selectImportFiles records up to 20 local files for individual bounded uploads.
 function selectImportFiles() {
-  importQueue = Array.from($("import-file").files, (file) => ({file, error: ""}));
+  importQueue = Array.from($("import-file").files, (file) => ({file, sizeError: importSizeError(file), error: ""}));
   if (importQueue.length > 1) $("import-title").value = "";
   $("import-progress").textContent = importQueue.length ? "已选择 " + importQueue.length + " 个文件" : "";
   showImportQueue();
-  notify(importQueue.length > maxImportFiles ? "一次最多选择 20 个文件，请重新选择。" : "");
+  notify(importQueue.length > maxImportFiles ? "一次最多选择 20 个文件，请重新选择。" :
+    importQueue.some(({sizeError}) => sizeError) ? "有文件无法导入，请查看文件名下方的原因。" : "");
+}
+
+// importFailureMessage checks file access and service connectivity when an upload loses its response.
+async function importFailureMessage(error, file) {
+  if (!(error instanceof TypeError)) return error.message;
+  try {
+    await file.slice(0, 1).arrayBuffer();
+  } catch {
+    return "无法读取所选文件。请确认文件已保存且能正常打开，再重新选择。";
+  }
+  const reachable = await fetch("/api/health", {method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(2500)})
+    .then((response) => response.ok).catch(() => false);
+  return reachable
+    ? "导入时连接中断，未收到导入结果。请先在会议库查看是否已有这条记录，再重试。"
+    : "暂时连不上声记。请确认声记仍在运行，连接恢复后再重试。";
 }
 
 // importSelectedFiles streams files sequentially and keeps only failed items available for retry.
@@ -878,7 +918,7 @@ async function importSelectedFiles() {
   if (!importQueue.length || importQueue.length > maxImportFiles) return;
   const files = importQueue.filter(canImportFile);
   if (!files.length) return;
-  const waiting = importQueue.filter((entry) => !canImportFile(entry));
+  const pending = importQueue.filter((entry) => !canImportFile(entry));
   const useTitle = importQueue.length === 1;
   const dialog = $("import-dialog");
   const progress = $("import-progress");
@@ -902,15 +942,18 @@ async function importSelectedFiles() {
         const meeting = await api("/api/import", "POST", body);
         first ??= meeting.id;
       } catch (error) {
-        failures.push({file: entry.file, error: error.message});
+        entry.error = await importFailureMessage(error, entry.file);
+        failures.push(entry);
       }
     }
     const processed = files.length - failures.length;
-    importQueue = [...waiting, ...failures];
+    importQueue = [...pending, ...failures];
     progress.textContent = "已导入 " + processed + " 个文件";
     if (failures.length) {
-      notify(failures.length + " 个文件导入失败，可单独重试。");
-    } else if (!waiting.length) {
+      notify(failures.length + " 个文件导入失败，请查看文件名下方的原因和处理方法。");
+    } else if (pending.some(({sizeError}) => sizeError)) {
+      notify("有文件无法导入，请查看文件名下方的原因。");
+    } else if (!pending.length) {
       dialog.close();
       notify(progress.textContent, "success");
     }
@@ -924,6 +967,67 @@ async function importSelectedFiles() {
     showImportQueue();
   }
   if (failures.some(({error}) => error.includes("需要 FFmpeg"))) void checkImportTool();
+}
+
+// loadAppInfo fills the build version and official project links from the local service.
+function loadAppInfo() {
+  if (!appInfoRequest) {
+    appInfoRequest = api("/api/about").then((info) => {
+      $("about-version").textContent = "当前版本 v" + info.version;
+      for (const link of document.querySelectorAll("[data-app-link]")) {
+        link.href = info[link.dataset.appLink];
+        link.hidden = false;
+      }
+      $("about-github").textContent = info.github_url.replace("https://", "");
+      $("update-menu-button").hidden = $("check-update").hidden = !info.update_support;
+      if (info.update_support) void checkAppUpdate();
+    }).catch(() => {
+      $("about-version").textContent = "暂时无法读取版本。请确认声记仍在运行。";
+      appInfoRequest = undefined;
+    });
+  }
+  return appInfoRequest;
+}
+
+// openSupportDialog opens help or version information without navigating away from the workspace.
+function openSupportDialog(id) {
+  const menu = $("help-menu");
+  if (menu.open) {
+    menu.open = false;
+    menu.querySelector("summary").focus();
+  }
+  $(id).showModal();
+  void loadAppInfo();
+}
+
+// checkAppUpdate checks on startup and periodically, and keeps a new release visible in the workspace.
+async function checkAppUpdate(manual = false) {
+  if (checkingUpdate) return;
+  checkingUpdate = true;
+  window.clearTimeout(updateTimer);
+  const button = $("check-update");
+  const status = $("update-status");
+  button.disabled = true;
+  status.removeAttribute("data-error");
+  status.textContent = "正在检查更新…";
+  let delay = 6 * 60 * 60 * 1000;
+  try {
+    const release = await api(manual ? "/api/update?refresh=1" : "/api/update");
+    const announcement = release.available ? "发现新版本 v" + release.version : "";
+    $("update-notice").hidden = !announcement;
+    $("update-announcement").textContent = announcement;
+    $("update-release").hidden = !announcement;
+    if (announcement) $("update-release").href = release.release_url;
+    status.textContent = announcement ? announcement + "，可前往 GitHub 查看发布说明和下载安装包。" : "当前没有可用更新。";
+  } catch (error) {
+    status.setAttribute("data-error", "");
+    status.textContent = error instanceof TypeError ? "无法连接声记服务，请恢复连接后重试。" : error.message;
+    delay = 5 * 60 * 1000;
+  } finally {
+    button.disabled = false;
+    checkingUpdate = false;
+    updateTimer = window.setTimeout(checkAppUpdate, delay);
+  }
 }
 
 // wireEvents binds the shared browser UI to the local Go API.
@@ -952,6 +1056,13 @@ function wireEvents() {
       menu.querySelector("summary").focus();
     });
   }
+  $("help-button").onclick = () => openSupportDialog("help-dialog");
+  $("about-button").onclick = $("view-update").onclick = () => openSupportDialog("about-dialog");
+  $("update-menu-button").onclick = () => {
+    openSupportDialog("about-dialog");
+    void checkAppUpdate(true);
+  };
+  $("check-update").onclick = () => checkAppUpdate(true);
   $("import-button").onclick = $("empty-import").onclick = openImportDialog;
   $("import-file").onchange = selectImportFiles;
   $("ffmpeg-recheck").onclick = checkImportTool;
@@ -1067,3 +1178,4 @@ function wireEvents() {
 wireEvents();
 connect();
 run(refreshCurrent, true);
+void loadAppInfo();

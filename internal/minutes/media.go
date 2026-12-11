@@ -65,7 +65,7 @@ func importCapabilities(w http.ResponseWriter, r *http.Request) {
 func extractVideoAudio(ctx context.Context, input, format string, output *os.File) (float64, error) {
 	ffmpeg, err := findFFmpeg()
 	if err != nil {
-		return 0, errMediaUnavailable
+		return 0, fmt.Errorf("%w: %w", errMediaUnavailable, err)
 	}
 	if _, err = output.Write(wavHeader(0)); err != nil {
 		return 0, err
@@ -87,7 +87,7 @@ func extractVideoAudio(ctx context.Context, input, format string, output *os.Fil
 		return 0, err
 	}
 	if err = cmd.Start(); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("%w: %w", errMediaUnavailable, err)
 	}
 	const limit = maxAudioBytes - 44
 	size, copyErr := io.Copy(output, io.LimitReader(pcm, limit+1))
@@ -101,7 +101,12 @@ func extractVideoAudio(ctx context.Context, input, format string, output *os.Fil
 	case size > limit:
 		return 0, errDecodedTooLarge
 	case decodeErr != nil:
-		return 0, fmt.Errorf("FFmpeg: %w: %s", decodeErr, strings.TrimSpace(stderr.String()))
+		details := strings.TrimSpace(stderr.String())
+		// FFmpeg versions vary in how they print the -map value when the audio stream is absent.
+		if strings.Contains(details, "Stream map ") && strings.Contains(details, "matches no streams") {
+			return 0, errNoAudio
+		}
+		return 0, fmt.Errorf("FFmpeg: %w: %s", decodeErr, details)
 	case size == 0:
 		return 0, errNoAudio
 	case size%2 != 0:

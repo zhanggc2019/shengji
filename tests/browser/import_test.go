@@ -28,6 +28,22 @@ func checkBatchImport(t *testing.T, page pw.Page, audio pw.InputFile, video []by
 	must(t, expect(dialog.GetByRole("alert")).ToContainText("一次最多选择 20 个文件"))
 	must(t, expect(submit).ToBeDisabled())
 
+	// Override file metadata so the UI can reject large files before sending any data.
+	_, err := picker.Evaluate(`input => {
+		const selection = new DataTransfer();
+		for (const [name, limit] of [["超限.wav", 500 * 1024 ** 2], ["超限.mp4", 2 * 1024 ** 3]]) {
+			const file = new File([], name);
+			Object.defineProperty(file, "size", {value: limit + 1});
+			selection.items.add(file);
+		}
+		input.files = selection.files;
+		input.dispatchEvent(new Event("change", {bubbles: true}));
+	}`, nil)
+	must(t, err)
+	must(t, expect(dialog.Locator("#import-files")).ToContainText("524,288,001 字节，超过 500 MiB 上限。请拆分音频后重新导入。"))
+	must(t, expect(dialog.Locator("#import-files")).ToContainText("2,147,483,649 字节，超过 2 GiB 上限。请剪短视频后重新导入。"))
+	must(t, expect(submit).ToBeDisabled())
+
 	batch := []pw.InputFile{
 		{Name: "批量音频.wav", MimeType: audio.MimeType, Buffer: audio.Buffer},
 		{Name: "无效文件.wav", MimeType: audio.MimeType, Buffer: []byte("not a WAV")},
@@ -41,9 +57,16 @@ func checkBatchImport(t *testing.T, page pw.Page, audio pw.InputFile, video []by
 	must(t, submit.Click())
 	must(t, expect(dialog.GetByRole("alert")).ToContainText("1 个文件导入失败"))
 	must(t, expect(dialog.Locator("#import-files")).ToContainText("无效文件.wav"))
+	must(t, expect(dialog.Locator("#import-files")).ToContainText("无法识别此文件的音视频格式"))
 	must(t, expect(dialog.Locator("#import-files li")).ToHaveCount(1))
+	must(t, page.Route("**/api/import", func(route pw.Route) {
+		if err := route.Abort("connectionreset"); err != nil {
+			t.Errorf("abort upload: %v", err)
+		}
+	}, 1))
 	must(t, role(dialog, "button", "重试失败文件", true).Click())
 	must(t, expect(dialog.Locator("#import-progress")).ToHaveText("已导入 0 个文件"))
+	must(t, expect(dialog.Locator("#import-files")).ToContainText("导入时连接中断，未收到导入结果"))
 	must(t, role(dialog, "button", "取消", true).Click())
 	library := page.Locator("#meeting-list")
 	must(t, expect(role(library, "button", "批量音频")).ToHaveCount(1))
@@ -95,7 +118,8 @@ func checkFFmpegGuide(t *testing.T, page pw.Page, audio pw.InputFile, video []by
 	must(t, picker.SetInputFiles([]pw.InputFile{videoFile, audio}))
 	must(t, role(dialog, "button", "先导入音频", true).Click())
 	must(t, expect(dialog.Locator("#import-progress")).ToHaveText("已导入 1 个文件"))
-	must(t, expect(dialog.Locator("#import-files li")).ToHaveText("等待配置.mp4 · 等待 FFmpeg"))
+	must(t, expect(dialog.Locator("#import-files li span")).ToHaveText("等待配置.mp4"))
+	must(t, expect(dialog.Locator("#import-files li small")).ToContainText("尚未安装 FFmpeg"))
 	must(t, expect(submit).ToBeDisabled())
 
 	ready.Store(true)

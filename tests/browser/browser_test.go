@@ -52,18 +52,7 @@ func TestBrowserSmoke(t *testing.T) {
 	t.Cleanup(provider.Close)
 	url, cdp := startApp(t, binary)
 
-	// Edge is already installed. Only the Playwright driver is needed.
-	options := &pw.RunOptions{SkipInstallBrowsers: true}
-	driver, err := pw.Run(options)
-	if err != nil {
-		must(t, pw.Install(options))
-		driver, err = pw.Run(options)
-		must(t, err)
-	}
-	t.Cleanup(func() { _ = driver.Stop() })
-	edge, err := driver.Chromium.Launch(pw.BrowserTypeLaunchOptions{Channel: pw.String("msedge")})
-	must(t, err)
-	t.Cleanup(func() { _ = edge.Close() })
+	driver, edge := launchEdge(t)
 	page, err := edge.NewPage(pw.BrowserNewPageOptions{
 		Viewport: &pw.Size{Width: 1200, Height: 810}, ColorScheme: pw.ColorSchemeDark,
 	})
@@ -117,6 +106,23 @@ func TestBrowserSmoke(t *testing.T) {
 	for _, err := range pageErrors {
 		t.Errorf("page error: %v", err)
 	}
+}
+
+// launchEdge uses the installed Edge and retrieves the Playwright driver if necessary.
+func launchEdge(t *testing.T) (*pw.Playwright, pw.Browser) {
+	t.Helper()
+	options := &pw.RunOptions{SkipInstallBrowsers: true}
+	driver, err := pw.Run(options)
+	if err != nil {
+		must(t, pw.Install(options))
+		driver, err = pw.Run(options)
+		must(t, err)
+	}
+	t.Cleanup(func() { _ = driver.Stop() })
+	edge, err := driver.Chromium.Launch(pw.BrowserTypeLaunchOptions{Channel: pw.String("msedge")})
+	must(t, err)
+	t.Cleanup(func() { _ = edge.Close() })
+	return driver, edge
 }
 
 // providerDouble returns deterministic local ASR and summary responses.

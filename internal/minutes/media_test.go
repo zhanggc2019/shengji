@@ -68,7 +68,8 @@ func TestVideoImport(t *testing.T) {
 		bytes.Count(audio[44:], []byte{0}) == len(audio)-44 {
 		t.Fatal("decoded WAV does not contain 16 kHz mono audio")
 	}
-	if res = postVideo(t, handler, "video-without-audio.mp4"); res.Code != http.StatusUnprocessableEntity {
+	res = postVideo(t, handler, "video-without-audio.mp4")
+	if res.Code != http.StatusUnprocessableEntity || !bytes.Contains(res.Body.Bytes(), []byte("没有可提取的音轨")) {
 		t.Fatalf("video with no audio returned %d: %s", res.Code, res.Body)
 	}
 	files, err := os.ReadDir(filepath.Join(root, "audio"))
@@ -93,6 +94,23 @@ func TestVideoImportNeedsFFmpeg(t *testing.T) {
 	files, err := os.ReadDir(filepath.Join(root, "audio"))
 	if err != nil || len(files) != 0 {
 		t.Fatalf("uploaded video was not cleaned up: %v, %v", files, err)
+	}
+}
+
+// TestImportRejectsOversizedRequest checks the early response without sending a large file.
+func TestImportRejectsOversizedRequest(t *testing.T) {
+	app, err := Open(t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	req := httptest.NewRequest(http.MethodPost, "http://localhost/api/import", http.NoBody)
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=test")
+	req.ContentLength = maxImportRequestBytes + 1
+	res := httptest.NewRecorder()
+	app.Handler(nil, false).ServeHTTP(res, req)
+	if res.Code != http.StatusRequestEntityTooLarge || !bytes.Contains(res.Body.Bytes(), []byte("2 GiB")) {
+		t.Fatalf("oversized request returned %d: %s", res.Code, res.Body)
 	}
 }
 

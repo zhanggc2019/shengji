@@ -40,6 +40,7 @@ func checkSharedWorkspace(t *testing.T, page, peer pw.Page, url, providerURL str
 		must(t, err)
 		must(t, expect(tab.Locator("#connection")).ToContainText("已连接"))
 		must(t, expect(tab.Locator("#active-asr")).ToContainText("本机离线 · SenseVoice"))
+		must(t, expect(tab.Locator("#active-asr .asr-pending")).ToHaveCSS("white-space", "nowrap"))
 	}
 	root, dialog := page.Locator("body"), page.Locator("#import-dialog")
 	must(t, role(root, "button", "导入音视频", true).Click())

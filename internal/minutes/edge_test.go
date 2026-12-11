@@ -39,6 +39,7 @@ func TestRouteCompatibility(t *testing.T) {
 		{http.MethodGet, "/app.css", "body{}", http.StatusOK},
 		{http.MethodHead, "/app.css", "", http.StatusOK},
 		{http.MethodHead, "/api/health", "", http.StatusOK},
+		{http.MethodGet, "/api/about", `"github_url":"https://github.com/zhanggc2019/shengji"`, http.StatusOK},
 		{http.MethodGet, "/api/meetings/%2Faudio", "会议不存在", http.StatusNotFound},
 		{http.MethodGet, "/api/unknown", "", http.StatusNotFound},
 		{http.MethodDelete, "/api/health", "", http.StatusMethodNotAllowed},

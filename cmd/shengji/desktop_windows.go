@@ -143,16 +143,14 @@ func (session *desktopSession) run(ctx context.Context, address string, icon []b
 	menu := app.NewMenu()
 	menu.Add("显示主窗口").OnClick(func(*application.Context) { session.showWindow() })
 	menu.Add("在浏览器中打开").OnClick(func(*application.Context) { _ = app.Browser.OpenURL(address) })
-	if buildinfo.UpdateRepository != "" {
-		updateCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		menu.Add("检查更新 · v" + buildinfo.Version()).OnClick(func(*application.Context) {
-			go session.checkForUpdate(updateCtx, tray, true)
-		})
-		app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
-			go session.watchUpdates(updateCtx, tray)
-		})
-	}
+	updateCtx, cancelUpdates := context.WithCancel(ctx)
+	defer cancelUpdates()
+	menu.Add("检查更新 · v" + buildinfo.Version()).OnClick(func(*application.Context) {
+		go session.checkForUpdate(updateCtx, tray, true)
+	})
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		go session.watchUpdates(updateCtx, tray)
+	})
 	menu.AddSeparator()
 	menu.Add("退出声记").OnClick(func(*application.Context) { app.Quit() })
 	tray.SetMenu(menu)

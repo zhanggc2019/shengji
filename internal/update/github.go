@@ -21,11 +21,12 @@ const maxInstallerBytes = 512 << 20
 
 // Installer describes a verified release asset before it is downloaded.
 type Installer struct {
-	Version string
-	name    string
-	url     string
-	size    int64
-	digest  string
+	Version    string
+	ReleaseURL string
+	name       string
+	url        string
+	size       int64
+	digest     string
 }
 
 var client = &http.Client{CheckRedirect: func(req *http.Request, previous []*http.Request) error {
@@ -99,7 +100,11 @@ func check(ctx context.Context, httpClient *http.Client, repository, current, ar
 		if _, err := hex.DecodeString(digest); !ok || err != nil || len(digest) != sha256.Size*2 || asset.Size <= 0 || asset.Size > maxInstallerBytes {
 			return nil, errors.New("GitHub 发布的安装包缺少有效的大小或 SHA-256 校验值")
 		}
-		return &Installer{Version: strings.TrimPrefix(release.Tag, "v"), name: name, url: link.String(), size: asset.Size, digest: strings.ToLower(digest)}, nil
+		return &Installer{
+			Version:    strings.TrimPrefix(release.Tag, "v"),
+			ReleaseURL: "https://github.com/" + repository + "/releases/tag/" + release.Tag,
+			name:       name, url: link.String(), size: asset.Size, digest: strings.ToLower(digest),
+		}, nil
 	}
 	return nil, fmt.Errorf("GitHub 发布 %s 缺少当前版本所需的安装包 %s", release.Tag, name)
 }

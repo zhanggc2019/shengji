@@ -40,6 +40,8 @@ func (a *App) Handler(web fs.FS, allowLAN bool) http.Handler {
 func registerAPI(api *gin.RouterGroup, a *App) {
 	read := []string{http.MethodGet, http.MethodHead}
 	api.Match(read, "/health", gin.WrapF(health))
+	api.Match(read, "/about", gin.WrapF(about))
+	api.GET("/update", gin.WrapF(checkUpdate))
 	api.Match(read, "/meetings", gin.WrapF(a.meetings))
 	api.POST("/meetings", gin.WrapF(a.create))
 	api.POST("/import", gin.WrapF(a.upload))

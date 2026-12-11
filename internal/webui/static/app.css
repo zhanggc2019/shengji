@@ -140,7 +140,8 @@ button[aria-busy="true"] { background: var(--tint); color: var(--tint-ink); bord
 .meeting-item.selected small { color: color-mix(in srgb, var(--tint-ink) 82%, var(--ink)); }
 .rail-end { display: grid; border-top: 1px solid var(--line); padding-top: 12px; }
 .rail-end button { justify-content: flex-start; border-color: transparent; color: var(--secondary); }
-#active-asr { margin: 0 0 4px; }
+#active-asr { margin: 0 0 4px; text-wrap: balance; }
+#active-asr .asr-pending { white-space: nowrap; }
 
 main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 #workspace-content {
@@ -195,6 +196,12 @@ main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min
   padding: 8px 12px; background: var(--warn-bg); color: var(--warn);
 }
 #notice[data-tone="success"] { background: var(--good-bg); color: var(--good); border-color: transparent; }
+#update-notice {
+  margin: 12px var(--gutter) 0; padding: 4px 10px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px;
+  background: var(--tint); color: var(--tint-ink); border-radius: var(--radius-control);
+}
+#update-notice button { color: inherit; }
 #empty, #detail, #library-loading { width: 100%; max-width: 1300px; padding-inline: var(--gutter); }
 #empty, #library-loading {
   display: grid; place-items: center; max-width: none;
@@ -228,6 +235,7 @@ main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min
 .meeting-header p { color: var(--muted); margin-top: 4px; font: var(--caption-type) var(--ui-font); font-variant-numeric: tabular-nums; }
 .compact { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .meeting-menu { position: relative; }
+#help-menu[open] { z-index: 6; }
 .meeting-menu summary { list-style: none; }
 .meeting-menu summary::-webkit-details-marker { display: none; }
 .meeting-menu-panel {
@@ -302,6 +310,11 @@ dialog h2 { font: var(--title-type) var(--ui-font); margin-bottom: 8px; }
 dialog textarea, dialog input, dialog select { min-width: 0; }
 .dialog-actions { margin-top: 12px; display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
 .dialog-actions .primary { min-inline-size: 104px; }
+.help-steps { padding-inline-start: 1.5rem; display: grid; gap: 8px; }
+.project-links { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.project-links a { color: var(--accent); }
+#update-status:empty, .project-links:not(:has(a:not([hidden]))) { display: none; }
+#update-status[data-error] { color: var(--red); }
 #settings-dialog { width: min(94vw, 520px); }
 #settings-form { display: flex; flex-direction: column; max-height: calc(90vh - 42px); }
 .settings-content { display: grid; gap: 16px; min-height: 0; overflow-y: auto; padding: 4px; }

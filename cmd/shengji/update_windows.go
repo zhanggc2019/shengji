@@ -8,7 +8,6 @@ import (
 	"log"
 	"os"
 	"os/exec"
-	"runtime"
 	"strconv"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 	"github.com/zhanggc2019/shengji/internal/update"
 )
 
+// watchUpdates checks for a release after startup and while the app stays in the tray.
 func (session *desktopSession) watchUpdates(ctx context.Context, tray *application.SystemTray) {
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
@@ -26,20 +26,19 @@ func (session *desktopSession) watchUpdates(ctx context.Context, tray *applicati
 			return
 		case <-timer.C:
 			session.checkForUpdate(ctx, tray, false)
-			timer.Reset(6 * time.Hour)
+			timer.Reset(update.CheckInterval)
 		}
 	}
 }
 
+// checkForUpdate offers the matching installer and asks for confirmation before closing the app.
 func (session *desktopSession) checkForUpdate(ctx context.Context, tray *application.SystemTray, manual bool) {
 	if ctx.Err() != nil || !session.updateBusy.CompareAndSwap(false, true) {
 		return
 	}
 	defer session.updateBusy.Store(false)
 
-	checkCtx, stop := context.WithTimeout(ctx, 15*time.Second)
-	installer, err := update.Check(checkCtx, buildinfo.UpdateRepository, buildinfo.Version(), runtime.GOARCH, buildinfo.OfflineInstaller == "true")
-	stop()
+	installer, err := update.Current(ctx, manual)
 	if ctx.Err() != nil {
 		return
 	}
@@ -95,6 +94,7 @@ func (session *desktopSession) checkForUpdate(ctx context.Context, tray *applica
 	session.app.Quit()
 }
 
+// confirmUpdate returns the user's choice from a native update dialog.
 func (session *desktopSession) confirmUpdate(title, message, action string) bool {
 	confirmed := false
 	dialog := session.app.Dialog.Question().SetTitle(title).SetMessage(message)

@@ -44,10 +44,23 @@
         </button>
         <span id="connection"><span class="connection-dot"></span><span class="connection-label">正在连接</span></span>
         <button type="button" id="theme-toggle" aria-label="切换到深色主题" aria-pressed="false"><span class="theme-symbol" aria-hidden="true"></span><span class="theme-text" aria-hidden="true">深色</span></button>
+        <details id="help-menu" class="meeting-menu">
+          <summary>帮助<span class="chevron" aria-hidden="true"></span></summary>
+          <div class="meeting-menu-panel">
+            <button type="button" id="help-button">使用帮助</button>
+            <button type="button" id="about-button">关于声记</button>
+            <button type="button" id="update-menu-button" hidden>检查更新</button>
+            <a class="button" data-app-link="github_url" target="_blank" rel="noopener noreferrer" hidden>GitHub 项目</a>
+          </div>
+        </details>
       </div>
     </header>
     <main>
       <div id="notice" role="status" hidden></div>
+      <div id="update-notice" hidden>
+        <span id="update-announcement" role="status"></span>
+        <button type="button" id="view-update" class="quiet">查看更新</button>
+      </div>
       <div id="workspace-content">
         <p id="library-loading" role="status">正在加载会议库…</p>
         <section id="empty" aria-labelledby="empty-title" hidden>
@@ -165,6 +178,33 @@
       <div class="dialog-actions"><button type="button" data-close>取消</button><button class="primary">保存</button></div>
     </form>
   </dialog>
+  <dialog id="help-dialog" aria-labelledby="help-heading">
+    <h2 id="help-heading">使用帮助</h2>
+    <ol class="help-steps">
+      <li><strong>建立记录</strong>。点击「新建记录」开始录音，或点击「导入音视频」选择已有文件。</li>
+      <li><strong>生成转录</strong>。在「模型设置」选用本机模型或在线服务，再回到记录点击「生成转录」。</li>
+      <li><strong>回听与导出</strong>。点击转录时间戳回听对应片段，通过「导出」保存音频或文字。</li>
+    </ol>
+    <div class="dialog-actions">
+      <button type="button" data-close>关闭</button>
+      <a class="button primary" data-app-link="help_url" target="_blank" rel="noopener noreferrer" hidden>在线使用指南</a>
+    </div>
+  </dialog>
+  <dialog id="about-dialog" aria-labelledby="about-heading">
+    <h2 id="about-heading">关于声记</h2>
+    <p>Windows 会议录音与转录工具，支持导入音视频、按时间戳回听及生成 AI 纪要。</p>
+    <p id="about-version" class="field-hint"></p>
+    <p class="project-links">
+      <a id="about-github" data-app-link="github_url" target="_blank" rel="noopener noreferrer" hidden>GitHub 项目</a>
+      <a data-app-link="releases_url" target="_blank" rel="noopener noreferrer" hidden>版本发布页</a>
+    </p>
+    <p id="update-status" role="status"></p>
+    <div class="dialog-actions">
+      <button type="button" data-close>关闭</button>
+      <button type="button" id="check-update" hidden>检查更新</button>
+      <a class="button primary" id="update-release" target="_blank" rel="noopener noreferrer" hidden>查看发布说明与下载</a>
+    </div>
+  </dialog>
   <dialog id="import-dialog" aria-labelledby="import-heading">
     <form id="import-form">
       <h2 id="import-heading">导入音视频</h2>
@@ -172,7 +212,7 @@
       <select id="import-mode"><option value="meeting">会议</option><option value="transcript">纯转录</option></select>
       <label for="import-file">音频或视频文件</label>
       <input id="import-file" type="file" accept=".wav,.mp3,.m4a,.ogg,.opus,.flac,.webm,.mp4,.mov,.m4v,.mkv,.avi" aria-describedby="import-hint" multiple required autofocus>
-      <p id="import-hint" class="field-hint">最多 20 个，每个文件创建一条会议，视频会提取音轨。</p>
+      <p id="import-hint" class="field-hint">一次最多 20 个。单个音频最大 500 MiB，视频最大 2 GiB，会提取音轨。</p>
       <details id="ffmpeg-guide" class="setup-guide">
         <summary>FFmpeg 安装指引</summary>
         <p>请在运行声记服务的电脑上完成以下操作。</p>

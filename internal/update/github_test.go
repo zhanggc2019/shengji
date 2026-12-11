@@ -73,7 +73,8 @@ func TestCheckAndVerifyOfflineInstaller(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || installer == nil || installer.Version != "0.0.2" || installer.name != asset {
+			if err != nil || installer == nil || installer.Version != "0.0.2" || installer.name != asset ||
+				installer.ReleaseURL != "https://github.com/"+repository+"/releases/tag/"+stable {
 				t.Fatalf("unexpected release: %+v, %v", installer, err)
 			}
 			path, err := installer.download(context.Background(), httpClient)

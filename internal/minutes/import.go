@@ -12,8 +12,14 @@ import (
 	"strings"
 )
 
-var errMediaUnavailable = errors.New("提取视频音轨需要 FFmpeg。请在服务端安装或配置 SHENGJI_FFMPEG")
-var errDecodedTooLarge = errors.New("视频解码后的音频超过 500 MiB")
+var errMediaUnavailable = errors.New("提取视频音轨需要 FFmpeg。请按「FFmpeg 安装指引」检查配置，再点击「重新检测」。")
+var errDecodedTooLarge = errors.New("提取出的音频超过 500 MiB。请把视频分段后重新导入。")
+
+const maxVideoImportBytes int64 = 2 << 30
+const maxImportRequestBytes = maxVideoImportBytes + (1 << 20)
+const importRequestSizeError = "上传请求过大。单个视频最大 2 GiB，单个音频最大 500 MiB，请拆分文件后分别导入。"
+const importReadError = "上传过程中未能读完文件。请确认原文件可正常打开，重新选择后再试。"
+const importWriteError = "无法将音频或视频写入会议库。请检查会议库所在磁盘的可用空间和写入权限。"
 
 // audioType validates audio and video containers by both name and signature.
 func audioType(name string, head []byte) string {
@@ -73,7 +79,11 @@ func waveDuration(head []byte, size int64) float64 {
 
 // upload streams a bounded file to local storage and publishes the meeting only after the file is durable.
 func (a *App) upload(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxAudioBytes+(1<<20))
+	if r.ContentLength > maxImportRequestBytes {
+		fail(w, http.StatusRequestEntityTooLarge, importRequestSizeError)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxImportRequestBytes)
 	reader, err := r.MultipartReader()
 	if err != nil {
 		fail(w, 400, "请选择一个音频或视频文件")
@@ -82,6 +92,8 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 	id := newID()
 	var title, filename, saved, mode string
 	var duration float64
+	var requestTooLarge *http.MaxBytesError
+	var diskError *os.PathError
 	keep := false
 	defer func() {
 		if !keep && saved != "" {
@@ -93,8 +105,12 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(readErr, io.EOF) {
 			break
 		}
+		if errors.As(readErr, &requestTooLarge) {
+			fail(w, http.StatusRequestEntityTooLarge, importRequestSizeError)
+			return
+		}
 		if readErr != nil {
-			fail(w, 400, "读取上传失败或文件太大")
+			fail(w, 400, importReadError)
 			return
 		}
 		switch part.FormName() {
@@ -120,31 +136,44 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 			filename = part.FileName()
 			head, err := io.ReadAll(io.LimitReader(part, 512))
 			if err != nil {
-				fail(w, 400, "无法读取音视频文件")
+				fail(w, 400, importReadError)
 				return
 			}
 			ext := audioType(filename, head)
 			if ext == "" {
-				fail(w, 415, "音视频格式不受支持")
+				fail(w, 415, "无法识别此文件的音视频格式。请确认文件能正常播放，或从录制软件重新导出后再导入。")
 				return
+			}
+			limit, sizeError := int64(maxAudioBytes), "音频文件超过 500 MiB。请拆分音频后重新导入。"
+			if videoDemuxer(ext) != "" {
+				limit, sizeError = maxVideoImportBytes, "视频文件超过 2 GiB。请剪短视频后重新导入。"
 			}
 			saved = filepath.Join(a.dir, "audio", id+ext)
 			f, err := os.OpenFile(saved, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 			if err != nil {
 				saved = ""
-				serverFailure(w, err)
+				importSaveFailure(w, importWriteError, err)
 				return
 			}
-			n, copyErr := io.Copy(f, io.LimitReader(io.MultiReader(bytes.NewReader(head), part), maxAudioBytes+1))
-			if copyErr == nil {
+			n, copyErr := io.Copy(f, io.LimitReader(io.MultiReader(bytes.NewReader(head), part), limit+1))
+			if copyErr == nil && n <= limit {
 				copyErr = f.Sync()
 			}
-			if err = errors.Join(copyErr, f.Close()); err != nil {
-				serverFailure(w, err)
+			err = errors.Join(copyErr, f.Close())
+			if errors.As(err, &requestTooLarge) {
+				fail(w, http.StatusRequestEntityTooLarge, importRequestSizeError)
 				return
 			}
-			if n > maxAudioBytes {
-				fail(w, 413, "文件大小超过 500 MiB")
+			if err != nil {
+				if errors.As(err, &diskError) {
+					importSaveFailure(w, importWriteError, err)
+				} else {
+					fail(w, 400, importReadError)
+				}
+				return
+			}
+			if n > limit {
+				fail(w, http.StatusRequestEntityTooLarge, sizeError)
 				return
 			}
 			if ext == ".wav" {
@@ -162,7 +191,7 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	title, ok := titleOf(title)
 	if !ok {
-		fail(w, 400, "会议标题须为 1–255 个字符")
+		fail(w, 400, "记录名称须为 1–255 个字符。请修改记录名称或文件名后重试。")
 		return
 	}
 	mode, ok = recordMode(mode)
@@ -175,7 +204,7 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 		destination := filepath.Join(a.dir, "audio", id+".wav")
 		wav, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
-			serverFailure(w, err)
+			importSaveFailure(w, importWriteError, err)
 			return
 		}
 		defer os.Remove(source)
@@ -186,22 +215,24 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 			if r.Context().Err() != nil {
 				return
 			}
-			var diskError *os.PathError
 			switch {
-			case errors.As(err, &diskError):
-				serverFailure(w, err)
 			case errors.Is(err, errMediaUnavailable):
-				fail(w, 415, err.Error())
+				log.Printf("FFmpeg 不可用: %v", err)
+				fail(w, 415, errMediaUnavailable.Error())
+			case errors.As(err, &diskError):
+				importSaveFailure(w, importWriteError, err)
 			case errors.Is(err, errDecodedTooLarge):
 				fail(w, 413, err.Error())
+			case errors.Is(err, errNoAudio):
+				fail(w, 422, "视频中没有可提取的音轨。请选择录有声音的视频后再导入。")
 			default:
 				log.Printf("提取视频音轨失败: %v", err)
-				fail(w, 422, "无法提取视频音轨。请确认视频包含系统支持的音轨")
+				fail(w, 422, "提取视频音轨失败。请确认视频能正常播放，再从录制软件重新导出视频或音频。")
 			}
 			return
 		}
 		if err = errors.Join(wav.Sync(), wav.Close()); err != nil {
-			serverFailure(w, err)
+			importSaveFailure(w, importWriteError, err)
 			return
 		}
 	}
@@ -210,9 +241,15 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	m, err := a.createMeeting(id, title, filepath.Base(saved), mode, duration)
 	if err != nil {
-		serverFailure(w, err)
+		importSaveFailure(w, "音频已处理，保存会议记录时出错。请检查会议库所在磁盘的可用空间和写入权限。", err)
 		return
 	}
 	keep = true
 	respond(w, 201, m)
+}
+
+// importSaveFailure reports the failed save operation while keeping system details in the log.
+func importSaveFailure(w http.ResponseWriter, message string, err error) {
+	log.Printf("保存导入文件失败: %v", err)
+	fail(w, http.StatusInternalServerError, message)
 }
