@@ -119,6 +119,7 @@ func checkFFmpegGuide(t *testing.T, page pw.Page, audio pw.InputFile, video []by
 	must(t, picker.SetInputFiles([]pw.InputFile{videoFile, audio}))
 	must(t, role(dialog, "button", "先导入音频", true).Click())
 	must(t, expect(dialog.Locator("#import-progress")).ToHaveText("已导入 1 个文件"))
+	must(t, expect(dialog.Locator("#import-files li")).ToHaveCount(1))
 	must(t, expect(dialog.Locator("#import-files li span")).ToHaveText("等待配置.mp4"))
 	must(t, expect(dialog.Locator("#import-files li small")).ToContainText("尚未安装 FFmpeg"))
 	must(t, expect(submit).ToBeDisabled())

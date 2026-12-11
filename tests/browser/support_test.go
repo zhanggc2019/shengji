@@ -17,7 +17,7 @@ func TestHelpAndUpdates(t *testing.T) {
 	}
 	binary, err := filepath.Abs(*binaryPath)
 	must(t, err)
-	url, _ := startApp(t, binary)
+	url, _ := startApp(t, binary, false)
 	_, edge := launchEdge(t)
 	page, err := edge.NewPage(pw.BrowserNewPageOptions{Viewport: &pw.Size{Width: 360, Height: 640}})
 	must(t, err)
@@ -51,10 +51,60 @@ func TestHelpAndUpdates(t *testing.T) {
 	about := page.Locator("#about-dialog")
 	must(t, expect(about.Locator("#about-version")).ToContainText("当前版本 v"))
 	must(t, expect(about.Locator("#update-release")).ToHaveAttribute("href", releaseURL))
+	must(t, expect(role(about, "link", "前往发布页下载", true)).ToBeVisible())
+	must(t, expect(about.Locator("#install-update")).ToBeHidden())
+	checkDesktopUpdateScreen(t, page, about)
 	check := role(about, "button", "检查更新", true)
 	must(t, check.Click())
 	must(t, expect(about.Locator("#update-status")).ToContainText("无法访问 GitHub"))
 	must(t, check.Click())
 	must(t, expect(about.Locator("#update-status")).ToHaveText("当前没有可用更新。"))
 	must(t, expect(page.Locator("#update-notice")).ToBeHidden())
+}
+
+// checkDesktopUpdateScreen verifies progress, restart protection and the one-click handoff.
+func checkDesktopUpdateScreen(t *testing.T, page pw.Page, about pw.Locator) {
+	t.Helper()
+	_, err := page.WaitForFunction("() => state.online && state.initialized && !state.busy", nil)
+	must(t, err)
+	_, err = page.Evaluate(`() => {
+		window.updateRequests = [];
+		window.chrome.webview = {postMessage(message) { window.updateRequests.push(message); }};
+		receiveDesktopUpdate({revision: 1, can_install: true, phase: "idle"});
+	}`)
+	must(t, err)
+	install := role(about, "button", "立即更新", true)
+	must(t, install.Click())
+	checkPageCondition(t, page, `window.updateRequests.at(-1) === "shengji:update:download"`)
+	_, err = page.Evaluate(`receiveDesktopUpdate({revision: 2, can_install: true, phase: "downloading", version: "9.9.9", received: 50, total: 100})`)
+	must(t, err)
+	must(t, expect(about.Locator("#update-progress")).ToHaveAttribute("value", "50"))
+	_, err = page.Evaluate(`() => {
+		state.noteDrafts.set("fixture", "未保存笔记");
+		receiveDesktopUpdate({revision: 3, can_install: true, phase: "ready", version: "9.9.9"});
+	}`)
+	must(t, err)
+	restart := role(about, "button", "重启并更新", true)
+	must(t, expect(restart).ToBeDisabled())
+	must(t, expect(about.Locator("#update-status")).ToContainText("请先保存正在编辑的笔记"))
+	checkPageCondition(t, page, `!window.updateRequests.includes("shengji:update:install")`)
+	_, err = page.Evaluate(`() => { state.noteDrafts.delete("fixture"); renderControls(); }`)
+	must(t, err)
+	must(t, restart.Click())
+	checkPageCondition(t, page, `window.updateRequests.at(-1) === "shengji:update:install"`)
+	_, err = page.Evaluate(`receiveDesktopUpdate({revision: 4, can_install: true, phase: "failed", error: "下载更新失败。"})`)
+	must(t, err)
+	must(t, role(about, "button", "重试更新", true).Click())
+	_, err = page.Evaluate(`receiveDesktopUpdate({revision: 5, can_install: true, phase: "ready", version: "9.9.9"})`)
+	must(t, err)
+	checkPageCondition(t, page, `window.updateRequests.slice(-2).join() === "shengji:update:download,shengji:update:install"`)
+	must(t, page.SetViewportSize(360, 300))
+	checkPageCondition(t, page, `(() => {
+		const dialog = document.querySelector('#about-dialog');
+		const bounds = dialog.getBoundingClientRect();
+		const bar = document.querySelector('.topbar');
+		return bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight && bar.scrollWidth <= bar.clientWidth;
+	})()`)
+	_, err = page.Evaluate(`receiveDesktopUpdate({revision: 6, can_install: false, phase: "idle"})`)
+	must(t, err)
 }

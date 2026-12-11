@@ -118,3 +118,18 @@ Function .onInit
   Abort
 ready:
 FunctionEnd
+
+; Restart only for updates started by Shengji after the installer finishes successfully.
+Function .onInstSuccess
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} "$0" "/SHENGJI_RESTART" $1
+  IfErrors done
+  ReadEnvStr $0 "SHENGJI_UPDATE_ARGS"
+  ReadEnvStr $1 "SHENGJI_UPDATE_CWD"
+  IfFileExists "$1\*.*" 0 launch
+  SetOutPath "$1"
+launch:
+  Exec '"$INSTDIR\${PRODUCT_EXECUTABLE}" $0'
+done:
+FunctionEnd

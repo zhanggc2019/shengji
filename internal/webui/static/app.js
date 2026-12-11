@@ -29,8 +29,8 @@ let importQueue = [];
 let importFFmpeg = "checking";
 let ffmpegCheck;
 let appInfoRequest;
-let checkingUpdate = false;
 let updateTimer;
+const appUpdate = {supported: false, checked: false, checking: false, release: null, error: "", native: null, pending: false, restart: false};
 let modelStatusTimer;
 let modelStatusRequest = 0;
 const state = {
@@ -463,6 +463,7 @@ function renderRecorder(current, active, owns, hasAudio, pending) {
 // renderControls mirrors the authoritative recorder and job state in all open windows.
 function renderControls() {
   if ($("import-dialog").open) updateImportSubmit();
+  if (appUpdate.native?.phase === "ready") renderAppUpdate();
   $("settings-button").disabled = state.busy;
   const current = state.recording;
   const meeting = state.meeting;
@@ -992,15 +993,18 @@ function loadAppInfo() {
   if (!appInfoRequest) {
     appInfoRequest = api("/api/about").then((info) => {
       $("about-version").textContent = "当前版本 v" + info.version;
+      $("about-version").hidden = false;
       for (const link of document.querySelectorAll("[data-app-link]")) {
         link.href = info[link.dataset.appLink];
         link.hidden = false;
       }
-      $("about-github").textContent = info.github_url.replace("https://", "");
-      $("update-menu-button").hidden = $("check-update").hidden = !info.update_support;
+      appUpdate.supported = info.update_support;
+      appUpdate.error = "";
       if (info.update_support) void checkAppUpdate();
+      else renderAppUpdate();
     }).catch(() => {
-      $("about-version").textContent = "暂时无法读取版本。请确认声记仍在运行。";
+      appUpdate.error = "暂时无法读取版本。请确认声记仍在运行。";
+      renderAppUpdate();
       appInfoRequest = undefined;
     });
   }
@@ -1018,34 +1022,131 @@ function openSupportDialog(id) {
   void loadAppInfo();
 }
 
-// checkAppUpdate checks on startup and periodically, and keeps a new release visible in the workspace.
+// openUpdateDialog opens the same update screen from the toolbar, help menu or Windows tray.
+function openUpdateDialog(manual = false) {
+  openSupportDialog("about-dialog");
+  renderAppUpdate();
+  if (manual) void loadAppInfo().then(() => checkAppUpdate(true));
+}
+
+// checkAppUpdate refreshes release information independently of the installer download.
 async function checkAppUpdate(manual = false) {
-  if (checkingUpdate) return;
-  checkingUpdate = true;
+  if (!appUpdate.supported || appUpdate.checking) return;
+  appUpdate.checking = true;
+  appUpdate.error = "";
   window.clearTimeout(updateTimer);
-  const button = $("check-update");
-  const status = $("update-status");
-  button.disabled = true;
-  status.removeAttribute("data-error");
-  status.textContent = "正在检查更新…";
+  renderAppUpdate();
   let delay = 6 * 60 * 60 * 1000;
   try {
     const release = await api(manual ? "/api/update?refresh=1" : "/api/update");
-    const announcement = release.available ? "发现新版本 v" + release.version : "";
-    $("update-notice").hidden = !announcement;
-    $("update-announcement").textContent = announcement;
-    $("update-release").hidden = !announcement;
-    if (announcement) $("update-release").href = release.release_url;
-    status.textContent = announcement ? announcement + "，可前往 GitHub 查看发布说明和下载安装包。" : "当前没有可用更新。";
+    appUpdate.checked = true;
+    appUpdate.release = release.available ? release : null;
   } catch (error) {
-    status.setAttribute("data-error", "");
-    status.textContent = error instanceof TypeError ? "无法连接声记服务，请恢复连接后重试。" : error.message;
+    appUpdate.error = error instanceof TypeError ? "无法连接声记服务，请恢复连接后重试。" : error.message;
     delay = 5 * 60 * 1000;
   } finally {
-    button.disabled = false;
-    checkingUpdate = false;
+    appUpdate.checking = false;
+    renderAppUpdate();
     updateTimer = window.setTimeout(checkAppUpdate, delay);
   }
+}
+
+// updateRestartBlocker protects recording and text that is still being edited in the workspace.
+function updateRestartBlocker() {
+  if (state.recording.state !== "idle") return "请先结束录音，然后重启更新。";
+  if (state.noteDrafts.size) return "请先保存正在编辑的笔记，然后重启更新。";
+  if (state.busy || document.querySelector("dialog[open]:not(#about-dialog)")) return "请完成当前操作，然后重启更新。";
+  if (!state.online || !state.initialized) return "工作台正在连接。连接后可以重启更新。";
+  return "";
+}
+
+// renderAppUpdate keeps the main action, progress and release link aligned with the updater state.
+function renderAppUpdate() {
+  const {release, native, checked, checking, supported, error, pending} = appUpdate;
+  const canInstall = Boolean(native?.can_install);
+  const phase = native?.phase || "idle";
+  const downloading = pending || phase === "downloading";
+  const installing = phase === "installing";
+  const ready = phase === "ready";
+  const blocker = ready ? updateRestartBlocker() : "";
+  const version = native?.version || release?.version;
+  const announcement = version ? "发现新版本 v" + version : "";
+  $("update-notice").hidden = !announcement;
+  if ($("update-announcement").textContent !== announcement) $("update-announcement").textContent = announcement;
+
+  const install = $("install-update");
+  install.hidden = !canInstall || (!release && !ready) || downloading || installing;
+  install.disabled = Boolean(blocker);
+  install.textContent = ready ? "重启并更新" : phase === "failed" ? "重试更新" : "立即更新";
+
+  const check = $("check-update");
+  check.hidden = !supported || downloading || ready || installing || (canInstall && Boolean(release));
+  check.disabled = checking;
+  const releaseLink = $("update-release");
+  releaseLink.hidden = !release;
+  releaseLink.textContent = canInstall ? "发布说明" : "前往发布页下载";
+  releaseLink.classList.toggle("primary", !canInstall);
+  releaseLink.classList.toggle("quiet", canInstall);
+  if (release) releaseLink.href = release.release_url;
+
+  const status = $("update-status");
+  let message = error;
+  if (installing) message = "正在安装更新，安装完成后声记会重新打开。";
+  else if (downloading) message = "正在下载并校验更新。";
+  else if (ready) message = native.error || blocker || "更新已准备好，可以重启安装。";
+  else if (phase === "failed") message = native.error;
+  else if (checking) message = "正在检查更新…";
+  else if (!message && release) message = announcement + (canInstall ? "，安装后会自动重启。" : "。可前往发布页下载安装包。");
+  else if (!message && checked) message = "当前没有可用更新。";
+  else if (!message) message = supported ? "可以手动检查更新。" : "请在版本历史中查看可用版本。";
+  if (status.textContent !== message) status.textContent = message;
+  status.dataset.tone = native?.error || error ? "error" : "";
+
+  $("update-progress-wrap").hidden = !downloading;
+  const progress = $("update-progress");
+  if (native?.total && phase === "downloading") {
+    const percent = Math.floor(100 * (native.received || 0) / native.total);
+    progress.value = percent;
+    $("update-progress-label").textContent = percent + "%";
+  } else {
+    progress.removeAttribute("value");
+    $("update-progress-label").textContent = "";
+  }
+}
+
+// receiveDesktopUpdate receives WebView2 snapshots and installs a confirmed update when work is saved.
+function receiveDesktopUpdate(snapshot) {
+  if (snapshot.revision < (appUpdate.native?.revision ?? -1)) return;
+  appUpdate.native = snapshot;
+  appUpdate.pending = false;
+  if (snapshot.phase === "ready" && appUpdate.restart) {
+    appUpdate.restart = false;
+    if (!updateRestartBlocker()) window.chrome.webview.postMessage("shengji:update:install");
+  } else if (snapshot.phase === "failed") {
+    appUpdate.restart = false;
+  }
+  renderAppUpdate();
+}
+
+// startDesktopUpdate requests a download or restarts into an already verified update.
+function startDesktopUpdate() {
+  const native = appUpdate.native;
+  if (!native?.can_install) return;
+  if (native.phase === "ready") {
+    if (!updateRestartBlocker()) window.chrome.webview.postMessage("shengji:update:install");
+    return;
+  }
+  appUpdate.pending = appUpdate.restart = true;
+  window.chrome.webview.postMessage("shengji:update:download");
+  renderAppUpdate();
+}
+
+// connectDesktopUpdates lets Wails flush host callbacks for the HTTP-served workspace.
+function connectDesktopUpdates() {
+  const webview = window.chrome?.webview;
+  if (!webview) return;
+  webview.postMessage("wails:runtime:ready");
+  webview.postMessage("shengji:update:status");
 }
 
 // wireEvents binds the shared browser UI to the local Go API.
@@ -1075,12 +1176,9 @@ function wireEvents() {
     });
   }
   $("help-button").onclick = () => openSupportDialog("help-dialog");
-  $("about-button").onclick = $("view-update").onclick = () => openSupportDialog("about-dialog");
-  $("update-menu-button").onclick = () => {
-    openSupportDialog("about-dialog");
-    void checkAppUpdate(true);
-  };
+  $("about-button").onclick = $("view-update").onclick = () => openUpdateDialog();
   $("check-update").onclick = () => checkAppUpdate(true);
+  $("install-update").onclick = startDesktopUpdate;
   $("import-button").onclick = $("empty-import").onclick = openImportDialog;
   $("import-file").onchange = selectImportFiles;
   $("ffmpeg-recheck").onclick = checkImportTool;
@@ -1126,7 +1224,9 @@ function wireEvents() {
   $("transcribe-button").onclick = () => run(() => startJob("transcription"));
   $("summary-button").onclick = () => run(() => startJob("summary"));
   $("notes").oninput = () => {
-    state.noteDrafts.set(state.id, $("notes").value);
+    const notes = $("notes").value;
+    if (notes === state.meeting?.notes) state.noteDrafts.delete(state.id);
+    else state.noteDrafts.set(state.id, notes);
     renderControls();
   };
   $("save-notes").onclick = () => run(async () => {
@@ -1201,6 +1301,7 @@ function wireEvents() {
 }
 
 wireEvents();
+connectDesktopUpdates();
 connect();
 run(refreshCurrent, true);
 void loadAppInfo();

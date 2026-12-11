@@ -22,11 +22,10 @@ import (
 const wmDWMColorizationColorChanged = 0x0320
 
 type desktopSession struct {
-	app                *application.App
-	window             atomic.Pointer[application.WebviewWindow]
-	updateBusy         atomic.Bool
-	lastOfferedVersion string
-	origin             string
+	app     *application.App
+	window  atomic.Pointer[application.WebviewWindow]
+	updater desktopUpdater
+	origin  string
 }
 
 // newDesktopSession registers reactivation before opening the listener or SQLite library.
@@ -39,6 +38,7 @@ func newDesktopSession(dataDir string) (*desktopSession, error) {
 	session := &desktopSession{}
 	session.app = application.New(application.Options{
 		Name: "声记", Description: "本地会议录音与纪要",
+		RawMessageHandler: session.handleUpdateMessage,
 		Windows: application.WindowsOptions{
 			WebviewUserDataPath:   filepath.Join(root, "webview"),
 			AdditionalBrowserArgs: webviewTestArguments(),
@@ -123,6 +123,14 @@ func (session *desktopSession) run(ctx context.Context, address string, icon []b
 	query.Set("windows-accent", windowsAccent())
 	desktopURL.RawQuery = query.Encode()
 	session.origin = address
+	updateCtx, cancelUpdates := context.WithCancel(ctx)
+	defer func() {
+		cancelUpdates()
+		session.closeUpdate()
+	}()
+	session.updater.ctx = updateCtx
+	session.updater.directory = registeredInstallDir()
+	session.updater.view = updateView{CanInstall: session.updater.directory != "", Phase: "idle"}
 	app.Event.OnApplicationEvent(events.Windows.SystemThemeChanged, func(*application.ApplicationEvent) { session.updateAccent() })
 	// Wails populates the DPI-adjusted screen work areas before this event.
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
@@ -132,7 +140,10 @@ func (session *desktopSession) run(ctx context.Context, address string, icon []b
 			window.Hide()
 		})
 		session.window.Store(window)
-		window.OnWindowEvent(events.Windows.WebViewNavigationCompleted, func(*application.WindowEvent) { session.updateAccent() })
+		window.OnWindowEvent(events.Windows.WebViewNavigationCompleted, func(*application.WindowEvent) {
+			session.updateAccent()
+			session.publishUpdate()
+		})
 		window.OnWindowEvent(events.Common.WindowFocus, func(*application.WindowEvent) { session.updateAccent() })
 	})
 	tray := app.SystemTray.New()
@@ -143,13 +154,11 @@ func (session *desktopSession) run(ctx context.Context, address string, icon []b
 	menu := app.NewMenu()
 	menu.Add("显示主窗口").OnClick(func(*application.Context) { session.showWindow() })
 	menu.Add("在浏览器中打开").OnClick(func(*application.Context) { _ = app.Browser.OpenURL(address) })
-	updateCtx, cancelUpdates := context.WithCancel(ctx)
-	defer cancelUpdates()
 	menu.Add("检查更新 · v" + buildinfo.Version()).OnClick(func(*application.Context) {
-		go session.checkForUpdate(updateCtx, tray, true)
-	})
-	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
-		go session.watchUpdates(updateCtx, tray)
+		session.showWindow()
+		if window := session.window.Load(); window != nil {
+			window.ExecJS(fmt.Sprintf(`if (location.origin === %q && typeof openUpdateDialog === "function") openUpdateDialog(true);`, session.origin))
+		}
 	})
 	menu.AddSeparator()
 	menu.Add("退出声记").OnClick(func(*application.Context) { app.Quit() })

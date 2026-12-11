@@ -50,7 +50,7 @@ func TestBrowserSmoke(t *testing.T) {
 	audio := audioFixture()
 	provider := httptest.NewServer(http.HandlerFunc(providerDouble))
 	t.Cleanup(provider.Close)
-	url, cdp := startApp(t, binary)
+	url, cdp := startApp(t, binary, *desktopRun)
 
 	driver, edge := launchEdge(t)
 	page, err := edge.NewPage(pw.BrowserNewPageOptions{
@@ -69,6 +69,8 @@ func TestBrowserSmoke(t *testing.T) {
 		peer = contexts[0].Pages()[0]
 		must(t, expect(peer.Locator(".brand")).ToBeVisible())
 		must(t, expect(peer.Locator("html")).ToHaveAttribute("data-platform", "windows"))
+		_, err = peer.WaitForFunction("() => appUpdate.native?.phase === 'idle'", nil)
+		must(t, err)
 		checkPageCondition(t, peer, `document.documentElement.dataset.theme === (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')`)
 	} else {
 		peer, err = edge.NewPage()
@@ -193,14 +195,14 @@ func audioFixture() pw.InputFile {
 }
 
 // startApp starts an isolated application process and waits for its HTTP and optional CDP ports.
-func startApp(t *testing.T, binary string) (string, string) {
+func startApp(t *testing.T, binary string, desktop bool) (string, string) {
 	t.Helper()
 	root := t.TempDir()
 	address := loopbackAddress(t)
 	args := []string{"--listen", address, "--data-dir", filepath.Join(root, "library")}
 	var cdp string
 	env := append(os.Environ(), "SHENGJI_ASR_OPENAI_KEY=", "SHENGJI_LLM_API_KEY=")
-	if *desktopRun {
+	if desktop {
 		debug := loopbackAddress(t)
 		cdp = "http://" + debug
 		env = append(env, "SHENGJI_TEST_CDP_PORT="+strings.TrimPrefix(debug, "127.0.0.1:"))

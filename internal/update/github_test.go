@@ -77,7 +77,10 @@ func TestCheckAndVerifyOfflineInstaller(t *testing.T) {
 				installer.ReleaseURL != "https://github.com/"+repository+"/releases/tag/"+stable {
 				t.Fatalf("unexpected release: %+v, %v", installer, err)
 			}
-			path, err := installer.download(context.Background(), httpClient)
+			var lastWritten, total int64
+			path, err := installer.download(context.Background(), httpClient, func(written, expected int64) {
+				lastWritten, total = written, expected
+			})
 			if path != "" {
 				t.Cleanup(func() { Remove(path) })
 			}
@@ -91,7 +94,7 @@ func TestCheckAndVerifyOfflineInstaller(t *testing.T) {
 				t.Fatal(err)
 			}
 			data, err := os.ReadFile(path)
-			if err != nil || string(data) != installerBytes {
+			if err != nil || string(data) != installerBytes || lastWritten != int64(len(data)) || total != lastWritten {
 				t.Fatalf("unexpected staged installer: %q, %v", data, err)
 			}
 		})

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const maxInstallerBytes = 512 << 20
@@ -138,12 +139,13 @@ func newer(candidate, current string) bool {
 	return false
 }
 
-// Download stages a complete installer in a fresh temporary directory and checks its SHA-256.
-func (i *Installer) Download(ctx context.Context) (string, error) {
-	return i.download(ctx, client)
+// Download stages a verified installer and optionally reports bytes written and total bytes.
+func (i *Installer) Download(ctx context.Context, progress func(int64, int64)) (string, error) {
+	return i.download(ctx, client, progress)
 }
 
-func (i *Installer) download(ctx context.Context, httpClient *http.Client) (string, error) {
+// download uses the given client so release asset verification can be tested offline.
+func (i *Installer) download(ctx context.Context, httpClient *http.Client, progress func(int64, int64)) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, i.url, nil)
 	if err != nil {
 		return "", err
@@ -175,7 +177,12 @@ func (i *Installer) download(ctx context.Context, httpClient *http.Client) (stri
 		return "", err
 	}
 	hash := sha256.New()
-	size, copyErr := io.Copy(io.MultiWriter(file, hash), io.LimitReader(resp.Body, i.size+1))
+	destination := io.MultiWriter(file, hash)
+	if progress != nil {
+		progress(0, i.size)
+		destination = &progressWriter{Writer: destination, total: i.size, report: progress, last: time.Now()}
+	}
+	size, copyErr := io.Copy(destination, io.LimitReader(resp.Body, i.size+1))
 	if err := errors.Join(copyErr, file.Close()); err != nil {
 		return "", err
 	}
@@ -184,6 +191,24 @@ func (i *Installer) download(ctx context.Context, httpClient *http.Client) (stri
 	}
 	verified = true
 	return path, nil
+}
+
+type progressWriter struct {
+	io.Writer
+	total, written int64
+	report         func(int64, int64)
+	last           time.Time
+}
+
+// Write coalesces progress so large installers do not flood the desktop window.
+func (w *progressWriter) Write(chunk []byte) (int, error) {
+	count, err := w.Writer.Write(chunk)
+	w.written += int64(count)
+	if w.written == w.total || time.Since(w.last) >= 200*time.Millisecond {
+		w.report(min(w.written, w.total), w.total)
+		w.last = time.Now()
+	}
+	return count, err
 }
 
 // Remove cleans up an installer staged by Download before it has been handed off to Windows.

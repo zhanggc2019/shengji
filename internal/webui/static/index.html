@@ -44,12 +44,15 @@
         </button>
         <span id="connection"><span class="connection-dot"></span><span class="connection-label">正在连接</span></span>
         <button type="button" id="theme-toggle" aria-label="切换到深色主题" aria-pressed="false"><span class="theme-symbol" aria-hidden="true"></span><span class="theme-text" aria-hidden="true">深色</span></button>
+        <div id="update-notice" hidden>
+          <span class="visually-hidden" id="update-announcement" role="status"></span>
+          <button type="button" id="view-update" aria-label="查看更新" title="查看更新"><span aria-hidden="true" class="update-arrow">↑</span><span class="update-label">更新</span></button>
+        </div>
         <details id="help-menu" class="meeting-menu">
           <summary>帮助<span class="chevron" aria-hidden="true"></span></summary>
           <div class="meeting-menu-panel">
             <button type="button" id="help-button">使用帮助</button>
-            <button type="button" id="about-button">关于声记</button>
-            <button type="button" id="update-menu-button" hidden>检查更新</button>
+            <button type="button" id="about-button">关于与更新</button>
             <a class="button" data-app-link="github_url" target="_blank" rel="noopener noreferrer" hidden>GitHub 项目</a>
           </div>
         </details>
@@ -57,10 +60,6 @@
     </header>
     <main>
       <div id="notice" role="status" hidden></div>
-      <div id="update-notice" hidden>
-        <span id="update-announcement" role="status"></span>
-        <button type="button" id="view-update" class="quiet">查看更新</button>
-      </div>
       <div id="workspace-content">
         <p id="library-loading" role="status">正在加载会议库…</p>
         <section id="empty" aria-labelledby="empty-title" hidden>
@@ -191,19 +190,33 @@
     </div>
   </dialog>
   <dialog id="about-dialog" aria-labelledby="about-heading">
-    <h2 id="about-heading">关于声记</h2>
-    <p>Windows 会议录音与转录工具，支持导入音视频、按时间戳回听及生成 AI 纪要。</p>
-    <p id="about-version" class="field-hint"></p>
-    <p class="project-links">
-      <a id="about-github" data-app-link="github_url" target="_blank" rel="noopener noreferrer" hidden>GitHub 项目</a>
-      <a data-app-link="releases_url" target="_blank" rel="noopener noreferrer" hidden>版本发布页</a>
-    </p>
-    <p id="update-status" role="status"></p>
-    <div class="dialog-actions">
+    <header class="about-header">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <div><h2 id="about-heading">关于声记</h2><p class="field-hint">会议录音与转录</p></div>
+    </header>
+    <section class="update-panel" aria-labelledby="update-heading">
+      <div class="update-panel-head">
+        <h3 id="update-heading">软件更新</h3>
+        <span id="about-version" class="version-label" hidden></span>
+      </div>
+      <p id="update-status" role="status">正在读取版本信息…</p>
+      <div class="update-progress" id="update-progress-wrap" hidden>
+        <progress id="update-progress" max="100" aria-label="更新下载进度"></progress>
+        <span id="update-progress-label" class="field-hint" aria-hidden="true"></span>
+      </div>
+      <div class="update-actions">
+        <button type="button" class="primary" id="install-update" hidden>立即更新</button>
+        <button type="button" id="check-update" hidden>检查更新</button>
+        <a class="button quiet" id="update-release" target="_blank" rel="noopener noreferrer" hidden>发布说明</a>
+      </div>
+    </section>
+    <footer class="about-footer">
+      <nav class="project-links" aria-label="项目信息">
+        <a data-app-link="github_url" target="_blank" rel="noopener noreferrer" hidden>GitHub 项目</a>
+        <a data-app-link="releases_url" target="_blank" rel="noopener noreferrer" hidden>版本历史</a>
+      </nav>
       <button type="button" data-close>关闭</button>
-      <button type="button" id="check-update" hidden>检查更新</button>
-      <a class="button primary" id="update-release" target="_blank" rel="noopener noreferrer" hidden>查看发布说明与下载</a>
-    </div>
+    </footer>
   </dialog>
   <dialog id="import-dialog" aria-labelledby="import-heading">
     <form id="import-form">

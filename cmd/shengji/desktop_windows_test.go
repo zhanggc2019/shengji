@@ -3,11 +3,47 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
+// TestUpdatePage keeps privileged updates bound to the workspace rather than other pages.
+func TestUpdatePage(t *testing.T) {
+	const origin = "http://127.0.0.1:9011"
+	for _, tc := range []struct {
+		address string
+		allowed bool
+	}{
+		{origin + "/?windows-accent=%23123456", true},
+		{origin + "/api/about", false},
+		{"http://127.0.0.1:9012/", false},
+		{"http://user@127.0.0.1:9011/", false},
+		{"https://127.0.0.1:9011/", false},
+		{"http://192.168.1.3:9011/", false},
+	} {
+		if got := updatePage(tc.address, origin); got != tc.allowed {
+			t.Errorf("updatePage(%q) = %v, want %v", tc.address, got, tc.allowed)
+		}
+	}
+}
+
+// TestUpdaterCommand checks the NSIS command with spaces in both Windows paths.
+func TestUpdaterCommand(t *testing.T) {
+	const installer = `C:\Update Cache\Shengji-installer.exe`
+	const dir = `D:\Program Files\Shengji`
+	cmd, err := updaterCommand(installer, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := cmd.SysProcAttr.CmdLine
+	if !strings.HasPrefix(line, `"`+installer+`" /S /SHENGJI_PID=`) || !strings.HasSuffix(line, ` /SHENGJI_RESTART /D=`+dir) {
+		t.Fatalf("unexpected NSIS command line: %q", line)
+	}
+}
+
+// TestDesktopWindowFitsWorkArea checks window defaults for scaled and compact work areas.
 func TestDesktopWindowFitsWorkArea(t *testing.T) {
 	for _, tc := range []struct {
 		name                  string
