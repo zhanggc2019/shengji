@@ -57,7 +57,7 @@ func validateSettings(c Settings) error {
 	case "openai", "groq":
 		addresses = append(addresses, c.ASRURL)
 	case "sherpa":
-		if c.ASRModel != "sensevoice" && c.ASRModel != "paraformer" {
+		if _, ok := localModelSources[c.ASRModel]; !ok {
 			return errors.New("请选择 SenseVoice 或 Paraformer")
 		}
 	default:

@@ -59,7 +59,7 @@ Windows 默认会议库位于 `%LOCALAPPDATA%\Shengji`，也可通过 `--data-di
 新建会议库默认选择本机 SenseVoice。离线版装好后，按这三步配置模型：
 
 1. 打开「模型设置 → 转录」，选择「本机转录（离线）」和所需模型。粤语、日语或韩语优先试 SenseVoice。普通话、河南话、天津话或四川话可优先试 Paraformer。
-2. 展开「下载与安装指引」。将 SenseVoice 的模型与词表放进同一个目录，或解压 Paraformer 模型包。把包含 `model.int8.onnx` 和 `tokens.txt` 的目录填入「模型包目录」并保存。
+2. 点击「下载模型」。声记会自动下载并安装，完成后显示「模型已就绪」。点击「保存」应用所选模型。Windows 默认保存到 `%LOCALAPPDATA%\Shengji\models\sensevoice` 或 `%LOCALAPPDATA%\Shengji\models\paraformer`，具体路径见「模型保存位置」。用 `--data-dir` 启动时，模型保存在该目录下的 `models` 中。升级和卸载会保留这些模型文件。
 3. 使用声记录下的音频，或导入 16 位单声道 PCM WAV，再点击「生成转录」。这两种模型支持按字词定位回听，发言人需要手动标注。
 
 需要按语音段切分时，可把 Silero VAD 模型放进同一目录，用于 16 kHz 音频。[Silero VAD 模型](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx)

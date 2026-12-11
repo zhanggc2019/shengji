@@ -98,20 +98,23 @@ type Settings struct {
 
 // App owns a database, one recorder, and one persistent job worker.
 type App struct {
-	db        *sql.DB
-	lock      *sql.DB
-	dir       string
-	capture   Capture
-	ai        AI
-	asrSlot   chan struct{}
-	ctx       context.Context
-	cancel    context.CancelFunc
-	done      chan struct{}
-	wake      chan struct{}
-	revision  atomic.Uint64
-	mu        sync.Mutex
-	recording *recording
-	closeOnce sync.Once
+	db             *sql.DB
+	lock           *sql.DB
+	dir            string
+	capture        Capture
+	ai             AI
+	asrSlot        chan struct{}
+	ctx            context.Context
+	cancel         context.CancelFunc
+	done           chan struct{}
+	wake           chan struct{}
+	revision       atomic.Uint64
+	mu             sync.Mutex
+	recording      *recording
+	closeOnce      sync.Once
+	modelMu        sync.Mutex
+	modelDownloads map[string]localModelStatus
+	modelWorkers   sync.WaitGroup
 }
 
 const schema = `
@@ -140,6 +143,10 @@ var defaultSettings = Settings{
 
 // Open initializes the local library and resumes interrupted work.
 func Open(root string, capture Capture, ai AI) (*App, error) {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(filepath.Join(root, "audio"), 0700); err != nil {
 		return nil, err
 	}
@@ -155,6 +162,7 @@ func Open(root string, capture Capture, ai AI) (*App, error) {
 	db.SetMaxOpenConns(1)
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &App{db: db, lock: lock, dir: root, capture: capture, ai: ai, asrSlot: make(chan struct{}, 1), ctx: ctx, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
+	a.modelDownloads = make(map[string]localModelStatus)
 	if a.ai == nil {
 		a.ai = &HTTPAI{}
 	}
@@ -231,7 +239,7 @@ func (a *App) initialize() error {
 	return a.recoverRecordings()
 }
 
-// Close flushes any active recording and returns interrupted jobs to the queue.
+// Close flushes recordings, stops model downloads and returns interrupted jobs to the queue.
 func (a *App) Close() {
 	a.closeOnce.Do(func() {
 		a.mu.Lock()
@@ -239,7 +247,10 @@ func (a *App) Close() {
 			_ = a.finishRecording()
 		}
 		a.mu.Unlock()
+		a.modelMu.Lock()
 		a.cancel()
+		a.modelMu.Unlock()
+		a.modelWorkers.Wait()
 		<-a.done
 		a.db.Close()
 		a.lock.Close()

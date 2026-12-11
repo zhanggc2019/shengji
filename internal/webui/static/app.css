@@ -319,6 +319,8 @@ dialog textarea, dialog input, dialog select { min-width: 0; }
 #settings-form { display: flex; flex-direction: column; max-height: calc(90vh - 42px); }
 .settings-content { display: grid; gap: 16px; min-height: 0; overflow-y: auto; padding: 4px; }
 .settings-content fieldset { display: grid; gap: 8px; min-inline-size: 0; margin: 0; padding: 8px 12px 12px; border: 1px solid var(--line); border-radius: var(--radius-control); }
+#asr-local-settings { display: grid; gap: 8px; min-inline-size: 0; }
+#asr-model-download { justify-self: start; }
 .settings-content legend { padding-inline: 4px; font-weight: 650; }
 #settings-form .dialog-actions { flex: none; border-top: 1px solid var(--line); margin-top: 0; padding-top: 12px; }
 .dialog-error {

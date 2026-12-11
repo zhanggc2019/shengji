@@ -126,7 +126,7 @@ func TestCloudWAVPartition(t *testing.T) {
 func TestMissingOfflineWorker(t *testing.T) {
 	p := HTTPAI{NativeASR: filepath.Join(t.TempDir(), "missing.exe")}
 	_, err := p.Transcribe(t.Context(), Settings{ASRProvider: "sherpa", ASRModel: "sensevoice"}, "a.wav", "zh")
-	if err == nil || !strings.Contains(err.Error(), "模型包目录") {
+	if err == nil || !strings.Contains(err.Error(), "下载本机转录模型") {
 		t.Fatal(err)
 	}
 	_, err = p.Transcribe(t.Context(), Settings{ASRProvider: "sherpa", ASRModel: "sensevoice", ASRModelDir: t.TempDir()}, "a.wav", "zh")

@@ -14,20 +14,14 @@ const importFFmpegMessages = {
   unusable: "FFmpeg 无法启动。请按安装指引检查路径和版本，再点击「重新检测」。",
   unknown: "暂时无法检测 FFmpeg。请确认声记仍在运行，再点击「重新检测」。",
 };
-const senseVoiceMirror = "https://www.modelscope.cn/api/v1/models/WEAAEW/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/repo";
 const localModelHelp = new Map([
   ["sensevoice", {
     name: "SenseVoice",
     scenario: "粤语、日语或韩语录音优先选 SenseVoice。它也支持普通话和英语。",
-    download: senseVoiceMirror + "?Revision=860e3f03644fb4d979bfd93c4ef345c93c0feaf8&FilePath=model.int8.onnx",
-    tokens: senseVoiceMirror + "?Revision=6652fb804909a130d070d533690dd578e983784d&FilePath=tokens.txt",
-    instructions: "从魔搭社区下载模型和词表。把 model.int8.onnx 与 tokens.txt 放在声记服务主机的同一个文件夹，再填写「模型包目录」。",
   }],
   ["paraformer", {
     name: "Paraformer",
     scenario: "以普通话、河南话、天津话或四川话为主的录音优先选 Paraformer。它也支持英语。",
-    download: "https://gh-proxy.com/https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-paraformer-zh-2023-09-14.tar.bz2",
-    instructions: "从社区加速镜像下载模型包。在声记服务主机上解压，将包含 model.int8.onnx 和 tokens.txt 的文件夹填入「模型包目录」。",
   }],
 ]);
 let noticeTimeout;
@@ -37,6 +31,8 @@ let ffmpegCheck;
 let appInfoRequest;
 let checkingUpdate = false;
 let updateTimer;
+let modelStatusTimer;
+let modelStatusRequest = 0;
 const state = {
   id: "", meeting: null, list: [], query: "", page: 0, revision: -1, listVersion: 0,
   hasMeetings: false,
@@ -259,10 +255,10 @@ function renderASRStatus(config) {
   const service = state.asrProfiles.find((profile) => profile.id === config.asr_provider);
   const model = service?.local ? localModelHelp.get(config.asr_model)?.name || config.asr_model : config.asr_model;
   const label = service?.local ? "本机离线" : service?.name || config.asr_provider;
-  state.asrNeedsModel = Boolean(service?.local && !config.asr_model_dir?.trim());
+  state.asrNeedsModel = Boolean(service?.local && !config.asr_model_ready);
   const status = $("active-asr");
   status.textContent = "转录：" + label + " · " + model;
-  if (state.asrNeedsModel) status.append(" ", elem("span", "（待配置）", "asr-pending"));
+  if (state.asrNeedsModel) status.append(" ", elem("span", "（待下载）", "asr-pending"));
   renderControls();
 }
 
@@ -639,7 +635,7 @@ function openSegment(index) {
 }
 
 // openSettings retrieves the current model configuration without exposing keys.
-async function openSettings(focusModelDirectory = false) {
+async function openSettings(focusModel = false) {
   const [config, profiles, summaries] = await Promise.all([
     api("/api/settings?credentials=1"), api("/api/asr/profiles"), api("/api/summary/profiles"),
   ]);
@@ -664,9 +660,8 @@ async function openSettings(focusModelDirectory = false) {
   updateASRSettings(false);
   updateSummarySettings(false);
   $("credentials-notice").hidden = Boolean(config.credentials?.can_manage);
-  $("asr-model-guide").open = false;
   $("settings-dialog").showModal();
-  if (focusModelDirectory && !$("asr-model-dir").hidden) $("asr-model-dir").focus();
+  if (focusModel && !$("asr-local-model").hidden) $("asr-local-model").focus();
   notify("");
 }
 
@@ -678,13 +673,11 @@ function updateASRSettings(usePreset) {
   $("asr-url").hidden = $("asr-url-label").hidden = local;
   $("asr-url").required = !local;
   $("asr-url").disabled = local;
-  $("asr-model-dir").hidden = $("asr-model-dir-label").hidden = !local;
-  $("asr-model-dir").disabled = !local;
+  $("asr-local-settings").hidden = !local;
   $("asr-model").hidden = local;
   $("asr-model").required = !local;
   $("asr-local-model").hidden = $("asr-local-model").disabled = !local;
   $("asr-model-label").htmlFor = local ? "asr-local-model" : "asr-model";
-  $("asr-model-guide").hidden = !local;
   if (usePreset) {
     $("asr-url").value = profile.url;
     $("asr-model").value = profile.model;
@@ -692,8 +685,8 @@ function updateASRSettings(usePreset) {
   if (local) {
     const model = $("asr-model").value;
     $("asr-local-model").value = localModelHelp.has(model) ? model : profile.model;
-    updateLocalModelHelp();
   }
+  updateLocalModelHelp();
   updateKeyField("asr");
 }
 
@@ -757,22 +750,47 @@ function updateKeyField(kind) {
   $(kind + "-key-help").textContent = saved ? "已保存。留空保留原密钥。" : provider === "ollama" ? "本机 Ollama 通常可留空。" : "";
 }
 
-// updateLocalModelHelp keeps the saved model, download link and use case aligned.
+// updateLocalModelHelp loads the storage location and availability for the selected model.
 function updateLocalModelHelp() {
+  clearTimeout(modelStatusTimer);
+  modelStatusRequest++;
+  if ($("asr-local-settings").hidden) return;
   const model = $("asr-local-model").value;
   const info = localModelHelp.get(model);
   if (!info) return;
   $("asr-model").value = model;
   $("asr-model-use").textContent = info.scenario;
   const download = $("asr-model-download");
-  download.href = info.download;
   download.textContent = "下载 " + info.name + " 模型";
-  download.hidden = false;
-  const tokens = $("asr-token-download");
-  tokens.hidden = !info.tokens;
-  if (info.tokens) tokens.href = info.tokens;
-  else tokens.removeAttribute("href");
-  $("asr-download-help").textContent = info.instructions;
+  download.hidden = true;
+  $("asr-model-dir").value = "";
+  $("asr-download-status").textContent = "正在检查本机模型…";
+  void refreshLocalModel();
+}
+
+// refreshLocalModel starts or monitors installation without blocking the settings form.
+async function refreshLocalModel(start = false) {
+  const request = ++modelStatusRequest;
+  const model = $("asr-local-model").value;
+  const download = $("asr-model-download");
+  const message = $("asr-download-status");
+  if (start) download.disabled = true;
+  try {
+    const status = await api("/api/asr/models/" + encodeURIComponent(model), start ? "POST" : "GET");
+    if (request !== modelStatusRequest) return;
+    const downloading = status.state === "downloading";
+    const ready = status.state === "ready";
+    $("asr-model-dir").value = status.directory;
+    download.hidden = ready;
+    download.disabled = downloading;
+    message.textContent = downloading ? "正在下载并安装，可关闭此窗口。" : ready ? "模型已就绪。" : status.error || "下载后将自动安装到此位置。";
+    if (downloading) modelStatusTimer = window.setTimeout(refreshLocalModel, 1000);
+  } catch (error) {
+    if (request !== modelStatusRequest) return;
+    download.hidden = false;
+    download.disabled = false;
+    message.textContent = error.message;
+  }
 }
 
 // onSubmit keeps a dialog in place and reflects its pending save on the submit button.
@@ -1073,6 +1091,7 @@ function wireEvents() {
   $("transcribe-settings").onclick = () => run(() => openSettings(true));
   $("asr-provider").onchange = () => updateASRSettings(true);
   $("asr-local-model").onchange = updateLocalModelHelp;
+  $("asr-model-download").onclick = () => void refreshLocalModel(true);
   $("provider").onchange = () => updateSummarySettings(true);
   $("llm-preset-model").onchange = (event) => { $("llm-model").value = event.target.value; };
   for (const kind of ["asr", "llm"]) {
@@ -1080,6 +1099,8 @@ function wireEvents() {
     $(kind + "-clear-key").onchange = () => updateKeyField(kind);
   }
   $("settings-dialog").addEventListener("close", () => {
+    clearTimeout(modelStatusTimer);
+    modelStatusRequest++;
     for (const kind of ["asr", "llm"]) {
       $(kind + "-api-key").value = "";
       $(kind + "-clear-key").checked = false;
@@ -1163,6 +1184,10 @@ function wireEvents() {
   });
   onSubmit("settings-form", async (form) => {
     const config = Object.fromEntries(new FormData(form));
+    const previous = state.savedModelSettings;
+    if (config.asr_provider === "sherpa" && config.asr_model === previous.asr_model) {
+      config.asr_model_dir = previous.asr_model_dir;
+    }
     for (const kind of ["asr", "llm"]) {
       const key = kind + "_api_key";
       if ($(kind + "-clear-key").checked) config[key] = "";

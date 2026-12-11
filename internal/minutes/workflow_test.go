@@ -145,6 +145,7 @@ func TestMeetingWorkflow(t *testing.T) {
 	call(t, h, "POST", path+"/jobs/summary", nil, 409)
 	settings := defaultSettings
 	settings.ASRModelDir = root
+	writeLocalModelFixture(t, settings.ASRModelDir)
 	call(t, h, "PUT", "/api/settings", settings, 200)
 	call(t, h, "POST", path+"/jobs/transcription", map[string]string{"language": "zh"}, 202)
 	m := waitJob(t, h, path, "completed")
@@ -227,6 +228,7 @@ func TestUploadAndFailedReplacement(t *testing.T) {
 	}
 	settings := defaultSettings
 	settings.ASRModelDir = t.TempDir()
+	writeLocalModelFixture(t, settings.ASRModelDir)
 	call(t, h, "PUT", "/api/settings", settings, 200)
 	call(t, h, "POST", path+"/jobs/transcription", nil, 202)
 	prior := waitJob(t, h, path, "completed")
@@ -283,8 +285,8 @@ func TestPureTranscriptMetrics(t *testing.T) {
 	if m := getMeeting(t, h, path); len(m.Jobs) != 0 {
 		t.Fatalf("unconfigured local ASR queued a job: %+v", m.Jobs)
 	}
-	initial.ASRModelDir = root
 	for _, model := range []string{"sensevoice", "paraformer"} {
+		writeLocalModelFixture(t, a.managedModelDir(model))
 		initial.ASRModel = model
 		call(t, h, "PUT", "/api/settings", initial, 200)
 		call(t, h, "POST", path+"/jobs/transcription", nil, 202)

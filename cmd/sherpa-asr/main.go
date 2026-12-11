@@ -47,11 +47,11 @@ func main() {
 // modelFile prefers the official int8 export and falls back to the full precision package.
 func modelFile(dir string) (string, error) {
 	if strings.TrimSpace(dir) == "" {
-		return "", errors.New("请填写模型包目录")
+		return "", errors.New("缺少模型包目录参数")
 	}
 	for _, name := range []string{"model.int8.onnx", "model.onnx"} {
 		path := filepath.Join(dir, name)
-		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
 			return path, nil
 		}
 	}
@@ -66,7 +66,7 @@ func makeRecognizer(opt options) (*sherpa.OfflineRecognizer, error) {
 	}
 	tokens := filepath.Join(opt.dir, "tokens.txt")
 	info, err := os.Stat(tokens)
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 		return nil, errors.New("模型目录缺少 tokens.txt")
 	}
 	config := sherpa.OfflineRecognizerConfig{

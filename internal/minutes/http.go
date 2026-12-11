@@ -304,9 +304,12 @@ func (a *App) enqueue(w http.ResponseWriter, r *http.Request) {
 		serverFailure(w, err)
 		return
 	}
-	if kind == "transcription" && config.ASRProvider == "sherpa" && strings.TrimSpace(config.ASRModelDir) == "" {
-		fail(w, 409, "请先在模型设置填写本机转录模型包目录")
-		return
+	if kind == "transcription" && config.ASRProvider == "sherpa" {
+		config.ASRModelDir = a.resolveLocalModelDir(config.ASRModel, config)
+		if config.ASRModelDir == "" {
+			fail(w, 409, "请先在「模型设置」下载本机转录模型")
+			return
+		}
 	}
 	snapshot, err := json.Marshal(config)
 	if err != nil {
@@ -497,8 +500,9 @@ func (a *App) getSettings(w http.ResponseWriter, r *http.Request) {
 func (a *App) putSettings(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Settings
-		ASRKey *string `json:"asr_api_key"`
-		LLMKey *string `json:"llm_api_key"`
+		ASRModelReady bool    `json:"asr_model_ready"` // Computed on read, accepted for round-tripping settings.
+		ASRKey        *string `json:"asr_api_key"`
+		LLMKey        *string `json:"llm_api_key"`
 	}
 	if !readJSON(w, r, &input) {
 		return
@@ -541,22 +545,24 @@ func (a *App) putSettings(w http.ResponseWriter, r *http.Request) {
 	a.respondSettings(w, r, config)
 }
 
+// respondSettings includes availability for the selected model without storing it in the settings.
 func (a *App) respondSettings(w http.ResponseWriter, r *http.Request, config Settings) {
-	if r.URL.Query().Get("credentials") != "1" {
-		respond(w, 200, config)
-		return
-	}
-	status := credentialStatus{CanManage: canManageCredentials(r)}
-	if status.CanManage {
-		if err := status.read(a.db, config); err != nil {
-			serverFailure(w, err)
-			return
-		}
-	}
-	respond(w, 200, struct {
+	view := struct {
 		Settings
-		Credentials credentialStatus `json:"credentials"`
-	}{config, status})
+		ASRModelReady bool              `json:"asr_model_ready"`
+		Credentials   *credentialStatus `json:"credentials,omitempty"`
+	}{Settings: config, ASRModelReady: config.ASRProvider != "sherpa" || a.resolveLocalModelDir(config.ASRModel, config) != ""}
+	if r.URL.Query().Get("credentials") == "1" {
+		status := credentialStatus{CanManage: canManageCredentials(r)}
+		if status.CanManage {
+			if err := status.read(a.db, config); err != nil {
+				serverFailure(w, err)
+				return
+			}
+		}
+		view.Credentials = &status
+	}
+	respond(w, 200, view)
 }
 
 type browserEvent struct {

@@ -227,7 +227,7 @@ func transcribeLongWAV(ctx context.Context, plan asrPlan, f *os.File, size int64
 // transcribeLocal runs native inference in a child process so cancel or failure does not affect the recorder.
 func (p *HTTPAI) transcribeLocal(ctx context.Context, c Settings, path, language string) ([]Segment, error) {
 	if strings.TrimSpace(c.ASRModelDir) == "" {
-		return nil, errors.New("请在「模型设置」下载本机转录模型并填写模型包目录")
+		return nil, errors.New("请在「模型设置」下载本机转录模型")
 	}
 	exe := p.NativeASR
 	if exe == "" {

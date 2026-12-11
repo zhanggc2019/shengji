@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sync/atomic"
 	"testing"
 
@@ -155,40 +156,57 @@ func checkPureTranscript(t *testing.T, page pw.Page, audio pw.InputFile) {
 	must(t, role(page.Locator("#segment-dialog"), "button", "取消", true).Click())
 }
 
-// checkModelChoices verifies local model links, guidance, and persistence.
+// checkModelChoices verifies the fixed path, download status and saved model selection.
 func checkModelChoices(t *testing.T, page pw.Page) {
 	dialog := openSettings(t, page)
 	provider := dialog.GetByLabel("转录服务", pw.LocatorGetByLabelOptions{Exact: pw.Bool(true)})
 	selectValue(t, provider, "sherpa")
 	model := dialog.GetByLabel("转录模型", pw.LocatorGetByLabelOptions{Exact: pw.Bool(true)})
 	must(t, expect(model).ToHaveValue("sensevoice"))
-	must(t, dialog.Locator("#asr-model-guide summary").Click())
-	const senseVoice = "https://www.modelscope.cn/api/v1/models/WEAAEW/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/repo"
-	must(t, expect(role(dialog, "link", "下载 SenseVoice 模型", true)).ToHaveAttribute("href",
-		senseVoice+"?Revision=860e3f03644fb4d979bfd93c4ef345c93c0feaf8&FilePath=model.int8.onnx"))
-	tokens := role(dialog, "link", "下载词表", true)
-	must(t, expect(tokens).ToHaveAttribute("href", senseVoice+"?Revision=6652fb804909a130d070d533690dd578e983784d&FilePath=tokens.txt"))
+	location := dialog.GetByLabel("模型保存位置")
+	must(t, expect(location).ToHaveValue(regexp.MustCompile(`[/\\]models[/\\]sensevoice$`)))
+	must(t, expect(location).Not().ToBeEditable())
+	must(t, expect(role(dialog, "button", "下载 SenseVoice 模型", true)).ToBeEnabled())
 	hint, capabilities := dialog.Locator("#asr-model-use"), dialog.Locator("#asr-model-capabilities")
-	must(t, expect(dialog.Locator("#asr-download-help")).ToContainText("从魔搭社区"))
 	must(t, expect(hint).ToContainText("粤语、日语或韩语"))
 	must(t, expect(capabilities).ToContainText("两个模型均可按字词定位回听"))
 	must(t, expect(capabilities).ToContainText("发言人均需手动标注"))
 
 	selectValue(t, model, "paraformer")
-	link := role(dialog, "link", "下载 Paraformer 模型", true)
-	must(t, expect(link).ToHaveAttribute("href", "https://gh-proxy.com/https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-paraformer-zh-2023-09-14.tar.bz2"))
-	must(t, expect(tokens).ToBeHidden())
+	download := role(dialog, "button", "下载 Paraformer 模型", true)
+	must(t, expect(location).ToHaveValue(regexp.MustCompile(`[/\\]models[/\\]paraformer$`)))
 	must(t, expect(hint).ToContainText("普通话、河南话、天津话或四川话"))
-	must(t, expect(capabilities).ToContainText("两个模型均可按字词定位回听"))
-	must(t, expect(capabilities).ToContainText("发言人均需手动标注"))
-	must(t, dialog.GetByLabel("模型包目录").Fill("test-model"))
+	directory, err := location.InputValue()
+	must(t, err)
+	const modelsRoute = "**/api/asr/models/paraformer"
+	var installed atomic.Bool
+	must(t, page.Route(modelsRoute, func(route pw.Route) {
+		status := "downloading"
+		if route.Request().Method() == http.MethodGet && installed.Load() {
+			status = "ready"
+		}
+		body, err := json.Marshal(map[string]string{"state": status, "directory": directory})
+		if err != nil {
+			t.Errorf("model status fixture: %v", err)
+		}
+		if err := route.Fulfill(pw.RouteFulfillOptions{ContentType: pw.String("application/json"), Body: string(body)}); err != nil {
+			t.Errorf("model status fixture: %v", err)
+		}
+	}))
+	defer page.Unroute(modelsRoute)
+	must(t, download.Click())
+	must(t, expect(dialog.Locator("#asr-download-status")).ToContainText("正在下载并安装"))
+	must(t, expect(download).ToBeDisabled())
+	installed.Store(true)
+	must(t, expect(dialog.Locator("#asr-download-status")).ToHaveText("模型已就绪。"))
+	must(t, expect(download).ToBeHidden())
 	must(t, role(dialog, "button", "保存", true).Click())
 	must(t, expect(dialog).ToBeHidden())
 	must(t, expect(page.Locator("#notice")).ToContainText("模型设置已保存"))
 	openSettings(t, page)
 	must(t, expect(model).ToHaveValue("paraformer"))
 	selectValue(t, provider, "openai")
-	must(t, expect(link).ToBeHidden())
+	must(t, expect(location).ToBeHidden())
 	must(t, role(dialog, "button", "取消", true).Click())
 }
 

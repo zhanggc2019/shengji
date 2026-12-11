@@ -142,7 +142,7 @@
                   <button id="transcribe-settings" class="primary" hidden aria-describedby="transcribe-setup-hint">配置转录模型</button>
                 </div>
               </div>
-              <p id="transcribe-setup-hint" class="field-hint" hidden>请先下载本机转录模型并填写模型包目录。</p>
+              <p id="transcribe-setup-hint" class="field-hint" hidden>请先在模型设置下载本机转录模型。</p>
               <details id="transcription-history" class="transcription-history field-hint" hidden>
                 <summary>转录详情</summary>
                 <p id="transcription-source" class="field-hint"></p>
@@ -260,19 +260,15 @@
         <option value="sensevoice">SenseVoice · 粤语、日语、韩语</option>
         <option value="paraformer">Paraformer · 普通话及多种方言</option>
       </select>
-      <label id="asr-model-dir-label" for="asr-model-dir" hidden>模型包目录</label>
-      <input id="asr-model-dir" name="asr_model_dir" placeholder="下载模型后填写文件夹" hidden>
-      <details id="asr-model-guide" class="setup-guide" hidden>
-        <summary>下载与安装指引</summary>
-        <p id="asr-model-use"></p>
+      <div id="asr-local-settings" hidden>
+        <label for="asr-model-dir">模型保存位置</label>
+        <input id="asr-model-dir" readonly spellcheck="false">
+        <p id="asr-model-use" class="field-hint"></p>
         <p id="asr-model-capabilities" class="field-hint">这里提供的两个模型均可按字词定位回听。当前两种本机模式的发言人均需手动标注。</p>
-        <div class="setup-actions">
-          <a id="asr-model-download" class="button" target="_blank" rel="noopener noreferrer" hidden></a>
-          <a id="asr-token-download" class="button" target="_blank" rel="noopener noreferrer" hidden>下载词表</a>
-        </div>
-        <p id="asr-download-help" class="field-hint"></p>
+        <button id="asr-model-download" type="button" hidden></button>
+        <p id="asr-download-status" class="field-hint" role="status"></p>
         <p class="field-hint">Windows 可通过声记离线安装包取得本机转录组件。</p>
-      </details>
+      </div>
       <div id="asr-key-field" class="model-key-field" hidden>
         <label for="asr-api-key">转录 API Key</label>
         <input id="asr-api-key" name="asr_api_key" type="password" maxlength="4096" autocomplete="new-password" spellcheck="false" placeholder="填写转录服务的 API Key" aria-describedby="asr-key-help">

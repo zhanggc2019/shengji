@@ -60,6 +60,15 @@ func exampleWAV() []byte {
 func startTestServer(t *testing.T) (*httptest.Server, string) {
 	t.Helper()
 	root := t.TempDir()
+	modelDir := filepath.Join(root, "models", "sensevoice")
+	if err := os.MkdirAll(modelDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"model.int8.onnx", "tokens.txt"} {
+		if err := os.WriteFile(filepath.Join(modelDir, name), []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	app, err := minutes.Open(root, nil, testBackend{})
 	if err != nil {
 		t.Fatal(err)
