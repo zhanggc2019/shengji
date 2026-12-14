@@ -31,6 +31,14 @@ func respond(w http.ResponseWriter, status int, data any) {
 	_ = json.NewEncoder(w).Encode(data)
 }
 
+// respondMeeting adds the rendered summary to workspace responses.
+func respondMeeting(w http.ResponseWriter, m Meeting) {
+	respond(w, http.StatusOK, struct {
+		Meeting
+		SummaryHTML string `json:"summary_html,omitempty"`
+	}{Meeting: m, SummaryHTML: summaryHTML(m.Summary)})
+}
+
 // fail reports a user-facing request error.
 func fail(w http.ResponseWriter, status int, message string) {
 	respond(w, status, map[string]string{"error": message})
@@ -119,7 +127,7 @@ func (a *App) create(w http.ResponseWriter, r *http.Request) {
 // meeting returns the full library entry including transcript and task states.
 func (a *App) meeting(w http.ResponseWriter, r *http.Request) {
 	if m, ok := a.lookup(w, r); ok {
-		respond(w, 200, m)
+		respondMeeting(w, m)
 	}
 }
 
@@ -163,7 +171,7 @@ func (a *App) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.notify()
-	respond(w, 200, m)
+	respondMeeting(w, m)
 }
 
 // delete removes an inactive meeting and its audio file with rollback on database failure.
@@ -258,7 +266,7 @@ func (a *App) record(w http.ResponseWriter, r *http.Request) {
 		serverFailure(w, err)
 		return
 	}
-	respond(w, 200, m)
+	respondMeeting(w, m)
 }
 
 // enqueue records long-running work before returning its ID.
@@ -392,7 +400,7 @@ func (a *App) editSegment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.notify()
-	respond(w, 200, m)
+	respondMeeting(w, m)
 }
 
 // audio serves a file with HTTP range support for the native audio player.

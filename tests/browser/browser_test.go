@@ -33,6 +33,18 @@ var expect = pw.NewPlaywrightAssertions(25_000).Locator
 
 const fixtureASRKey = "browser-asr-key"
 const fixtureSummaryKey = "browser-summary-key"
+const fixtureSummaryMarkdown = `## 决策事项
+
+1. **招聘岗位及数量**：运营副总招 2 名。
+2. 面试时间由**「李工」**确认。
+
+## 行动项
+
+| 序号 | 行动项 | 负责人 | 截止日期 | 备注 |
+| ---: | --- | --- | --- | --- |
+| 1 | **确认面试时间** | 李工 | 4 月 30 日 | 开展校园宣传、组织线下面试 |
+| 2 | 发布招聘广告 | 未明确 | 未明确 | 收集候选人简历 |
+`
 
 // TestBrowserSmoke exercises the same workspace through Edge and a second Edge or WebView2 client.
 func TestBrowserSmoke(t *testing.T) {
@@ -186,7 +198,7 @@ func providerDouble(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid summary fixture request", http.StatusBadRequest)
 			return
 		}
-		result = map[string]any{"message": map[string]string{"content": "## 决策\n- 下周发布，由李工负责。"}}
+		result = map[string]any{"message": map[string]string{"content": fixtureSummaryMarkdown}}
 	default:
 		http.NotFound(w, r)
 		return

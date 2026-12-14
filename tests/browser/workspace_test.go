@@ -87,7 +87,9 @@ func checkSharedWorkspace(t *testing.T, page, peer pw.Page, url, providerURL str
 
 	must(t, role(root, "tab", "AI 纪要", true).Click())
 	must(t, role(root, "button", "生成纪要", true).Click())
-	must(t, expect(page.Locator("#summary")).ToContainText("• 下周发布，由李工负责。"))
+	checkSummaryMarkdown(t, page)
+	must(t, role(peer.Locator("body"), "tab", "AI 纪要", true).Click())
+	checkSummaryMarkdown(t, peer)
 	export := page.Locator("#export-menu summary")
 	markdown := role(root, "button", "Markdown", true)
 	must(t, export.Click())
@@ -107,6 +109,9 @@ func checkSharedWorkspace(t *testing.T, page, peer pw.Page, url, providerURL str
 	if !strings.Contains(string(data), "下周发布，李工负责") {
 		t.Fatalf("download omitted the edited transcript: %s", data)
 	}
+	if !strings.Contains(string(data), fixtureSummaryMarkdown) {
+		t.Fatal("download omitted the original summary Markdown")
+	}
 	search := root.GetByRole("searchbox")
 	must(t, search.Fill("李工负责"))
 	must(t, expect(role(page.Locator("#meeting-list"), "button", fixtureMeeting)).ToBeVisible())
@@ -114,6 +119,21 @@ func checkSharedWorkspace(t *testing.T, page, peer pw.Page, url, providerURL str
 	must(t, expect(root.GetByText("没有匹配的会议")).ToBeVisible())
 	must(t, search.Clear())
 	must(t, expect(role(page.Locator("#meeting-list"), "button", fixtureMeeting)).ToBeVisible())
+}
+
+// checkSummaryMarkdown confirms the same saved summary renders with semantic lists, emphasis and tables.
+func checkSummaryMarkdown(t *testing.T, page pw.Page) {
+	t.Helper()
+	summary := page.Locator("#summary")
+	must(t, expect(role(summary, "heading", "决策事项", true)).ToBeVisible())
+	must(t, expect(summary.Locator("ol > li > strong").First()).ToHaveText("招聘岗位及数量"))
+	must(t, expect(summary.Locator("ol > li > strong").Last()).ToHaveText("「李工」"))
+	must(t, expect(summary.Locator("ol > li > strong").First()).ToHaveCSS("font-weight", "700"))
+	table := summary.GetByRole("table")
+	must(t, expect(role(table, "columnheader", "负责人", true)).ToBeVisible())
+	must(t, expect(table.Locator("tbody tr")).ToHaveCount(2))
+	must(t, expect(table.Locator("tbody strong")).ToHaveText("确认面试时间"))
+	must(t, expect(summary).Not().ToContainText("**"))
 }
 
 // checkTimedTextLayout keeps adjacent glyphs in normal text flow and verifies seeking still works.
@@ -240,6 +260,11 @@ func checkNarrowWorkspace(t *testing.T, browser pw.Browser, url string) {
 	must(t, expect(role(root, "tabpanel", "AI 纪要", true)).ToBeVisible())
 	const noOverflow = "document.documentElement.scrollWidth <= window.innerWidth"
 	checkPageCondition(t, page, noOverflow)
+	checkPageCondition(t, page, `() => {
+		const table = document.querySelector(".summary-table");
+		const workspace = document.querySelector("#workspace-content");
+		return table.scrollWidth > table.clientWidth && workspace.scrollWidth <= workspace.clientWidth;
+	}`)
 	saveScreenshot(t, page, *mobileShot)
 	must(t, page.SetViewportSize(320, 720))
 	checkPageCondition(t, page, noOverflow)

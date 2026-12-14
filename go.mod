@@ -10,6 +10,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/moutend/go-wca v0.3.0
 	github.com/wailsapp/wails/v3 v3.1.0
+	github.com/yuin/goldmark/v2 v2.1.17
 	golang.org/x/sys v0.49.0
 	modernc.org/sqlite v1.63.0
 )

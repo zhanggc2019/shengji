@@ -470,7 +470,7 @@ function renderMeeting(meeting) {
   if ($("notes").value !== notes) $("notes").value = notes;
   renderTranscriptionInfo(meeting);
   renderSegments(meeting.segments || []);
-  renderSummary(meeting.summary);
+  renderSummary(meeting.summary_html, meeting.summary);
   renderJob("transcription", "transcribe-status");
   renderJob("summary", "summary-status");
   renderTranscriptionTask();
@@ -643,18 +643,25 @@ function renderSegments(segments) {
   highlight();
 }
 
-// renderSummary displays the common Markdown headings and lists as safe text.
-function renderSummary(markdown) {
+// renderSummary displays the server-rendered Markdown and confines wide tables to their own scroll area.
+function renderSummary(html, markdown) {
   const node = $("summary");
-  node.replaceChildren();
-  if (!markdown) {
-    node.append(elem("p", "生成转录后可整理会议概要、决策和行动项。", "empty-text"));
+  if (!html) {
+    node.replaceChildren(markdown ? elem("p", markdown, "summary-plain") :
+      elem("p", "生成转录后可整理会议概要、决策和行动项。", "empty-text"));
     return;
   }
-  for (const line of markdown.split("\n")) {
-    if (/^#{1,6}\s/.test(line)) node.append(elem("h2", line.replace(/^#{1,6}\s+/, "")));
-    else node.append(elem("div", line.replace(/^[-*]\s+/, "• ") || "\u00a0"));
+  const template = elem("template");
+  template.innerHTML = html;
+  for (const table of template.content.querySelectorAll("table")) {
+    const scroll = elem("div", undefined, "summary-table");
+    scroll.tabIndex = 0;
+    scroll.setAttribute("role", "region");
+    scroll.setAttribute("aria-label", "纪要表格");
+    table.replaceWith(scroll);
+    scroll.append(table);
   }
+  node.replaceChildren(template.content);
 }
 
 // seek plays from a transcription timestamp when a recording is available.
