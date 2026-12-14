@@ -33,6 +33,7 @@ var expect = pw.NewPlaywrightAssertions(25_000).Locator
 
 const fixtureASRKey = "browser-asr-key"
 const fixtureSummaryKey = "browser-summary-key"
+const fixtureLongTranscript = "首先确认各岗位职责、岗位数量和报名条件，将要求整理到招聘表中，并核对各平台的发布时间与报名方式。每个岗位安排专人收集简历，再按报名情况安排面试和通知候选人。\n请在发布前核对地址、联系人和截止时间，确认页面内容无误以后统一发布。"
 const fixtureSummaryMarkdown = `## 决策事项
 
 1. **招聘岗位及数量**：运营副总招 2 名。
@@ -43,7 +44,7 @@ const fixtureSummaryMarkdown = `## 决策事项
 | 序号 | 行动项 | 负责人 | 截止日期 | 备注 |
 | ---: | --- | --- | --- | --- |
 | 1 | **确认面试时间** | 李工 | 4 月 30 日 | 开展校园宣传、组织线下面试 |
-| 2 | 发布招聘广告 | 未明确 | 未明确 | 收集候选人简历 |
+| 2 | 在招聘网站、公司官网和校园宣讲渠道发布招聘广告，核对每个渠道的招聘岗位、报名入口和截止日期 | 未明确 | 未明确 | 收集候选人简历 |
 `
 
 // TestBrowserSmoke exercises the same workspace through Edge and a second Edge or WebView2 client.
@@ -109,6 +110,7 @@ func TestBrowserSmoke(t *testing.T) {
 
 	checkThemes(t, page, url)
 	checkSharedWorkspace(t, page, peer, url, provider.URL, audio)
+	checkMeetingReflow(t, peer)
 	checkPinnedPlayback(t, page)
 	checkNotesDraft(t, page, url)
 	checkRecordingShortcut(t, page)
@@ -175,8 +177,12 @@ func providerDouble(w http.ResponseWriter, r *http.Request) {
 		segments := []map[string]any{{"text": "下周发布，AI 上线。", "speaker": "李工", "start": 0, "end": 1.2}}
 		for index := range 24 {
 			start := 1.2 + float64(index)*0.03
+			text := "确认验收时间，更新项目计划。"
+			if index == 0 {
+				text = fixtureLongTranscript
+			}
 			segments = append(segments, map[string]any{
-				"text": "确认验收时间，更新项目计划。", "speaker": "王工", "start": start, "end": start + 0.03,
+				"text": text, "speaker": "王工", "start": start, "end": start + 0.03,
 			})
 		}
 		result = map[string]any{

@@ -136,6 +136,66 @@ func checkSummaryMarkdown(t *testing.T, page pw.Page) {
 	must(t, expect(summary).Not().ToContainText("**"))
 }
 
+// checkMeetingReflow resizes the open meeting and verifies wrapping at common desktop scaling levels.
+func checkMeetingReflow(t *testing.T, page pw.Page) {
+	t.Helper()
+	debug, err := page.Context().NewCDPSession(page)
+	must(t, err)
+	defer func() {
+		_, err := debug.Send("Emulation.clearDeviceMetricsOverride", nil)
+		must(t, err)
+		must(t, debug.Detach())
+	}()
+	root := page.Locator("body")
+	var standardHeight int
+	for _, viewport := range []struct {
+		width, height int
+		scale         float64
+	}{{920, 610, 1}, {1920, 1000, 1}, {1280, 660, 1.5}, {2560, 1120, 1}} {
+		metrics := map[string]any{
+			"width": viewport.width, "height": viewport.height, "deviceScaleFactor": viewport.scale, "mobile": false,
+		}
+		_, err := debug.Send("Emulation.setDeviceMetricsOverride", metrics)
+		must(t, err)
+		_, err = page.WaitForFunction(`(metrics) => innerWidth === metrics.width && devicePixelRatio === metrics.deviceScaleFactor`, metrics)
+		must(t, err)
+		must(t, role(root, "tab", "转录", true).Click())
+		checkPageCondition(t, page, `() => {
+			const workspace = document.querySelector("#workspace-content");
+			const detail = document.querySelector("#detail");
+			const row = document.querySelectorAll(".segment")[1];
+			const text = row.querySelector("p").getBoundingClientRect();
+			const edit = row.querySelector(".segment-edit").getBoundingClientRect();
+			const gutter = parseFloat(getComputedStyle(detail).paddingInlineEnd);
+			const workspaceRight = workspace.getBoundingClientRect().left + workspace.clientWidth;
+			const playerRight = document.querySelector("#audio-player").getBoundingClientRect().right;
+			return Math.abs(workspaceRight - gutter - playerRight) < 2 &&
+				Math.abs(edit.left - text.right - parseFloat(getComputedStyle(row).columnGap)) < 2 &&
+				workspace.scrollWidth === workspace.clientWidth;
+		}`)
+		value, err := page.Evaluate(`() => document.querySelectorAll(".segment p")[1].clientHeight`)
+		must(t, err)
+		height, ok := value.(int)
+		if !ok {
+			t.Fatalf("unexpected transcript height: %v", value)
+		}
+		if viewport.width == 920 {
+			standardHeight = height
+		} else if height >= standardHeight {
+			t.Fatalf("transcript did not reflow at width %d (scale %.2f): height %d vs %d", viewport.width, viewport.scale, height, standardHeight)
+		}
+		must(t, role(root, "tab", "AI 纪要", true).Click())
+		checkPageCondition(t, page, `() => {
+			const summary = document.querySelector("#summary");
+			const heading = summary.querySelector("th");
+			const range = document.createRange();
+			range.selectNodeContents(heading);
+			return range.getClientRects().length === 1 &&
+				summary.querySelector("ol").clientWidth >= Math.min(summary.clientWidth - 1, 1000);
+		}`)
+	}
+}
+
 // checkTimedTextLayout keeps adjacent glyphs in normal text flow and verifies seeking still works.
 func checkTimedTextLayout(t *testing.T, page pw.Page) {
 	t.Helper()
