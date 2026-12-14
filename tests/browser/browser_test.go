@@ -144,7 +144,7 @@ func providerDouble(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid ASR fixture request", http.StatusBadRequest)
 			return
 		}
-		segments := []map[string]any{{"text": "下周发布", "speaker": "李工", "start": 0, "end": 1.2}}
+		segments := []map[string]any{{"text": "下周发布，AI 上线。", "speaker": "李工", "start": 0, "end": 1.2}}
 		for index := range 24 {
 			start := 1.2 + float64(index)*0.03
 			segments = append(segments, map[string]any{
@@ -154,8 +154,11 @@ func providerDouble(w http.ResponseWriter, r *http.Request) {
 		result = map[string]any{
 			"segments": segments,
 			"words": []map[string]any{
-				{"word": "下周", "start": 0, "end": 0.5},
-				{"word": "发布", "start": 0.5, "end": 1.2},
+				{"word": "下", "start": 0, "end": 0.25},
+				{"word": "周", "start": 0.25, "end": 0.5},
+				{"word": "发布", "start": 0.5, "end": 1.0},
+				{"word": "A", "start": 1.0, "end": 1.1},
+				{"word": "I", "start": 1.1, "end": 1.2},
 			},
 		}
 	case "/api/chat":

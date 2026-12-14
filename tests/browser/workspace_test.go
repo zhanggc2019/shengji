@@ -73,7 +73,7 @@ func checkSharedWorkspace(t *testing.T, page, peer pw.Page, url, providerURL str
 	if job.Status() != http.StatusAccepted {
 		t.Fatalf("transcription request returned %d", job.Status())
 	}
-	must(t, expect(role(root, "button", "发布", true)).ToBeVisible())
+	checkTimedTextLayout(t, page)
 	details := page.Locator("#transcription-history summary")
 	must(t, details.Click())
 	must(t, expect(page.Locator("#transcription-metrics")).ToBeVisible())
@@ -114,6 +114,33 @@ func checkSharedWorkspace(t *testing.T, page, peer pw.Page, url, providerURL str
 	must(t, expect(root.GetByText("没有匹配的会议")).ToBeVisible())
 	must(t, search.Clear())
 	must(t, expect(role(page.Locator("#meeting-list"), "button", fixtureMeeting)).ToBeVisible())
+}
+
+// checkTimedTextLayout keeps adjacent glyphs in normal text flow and verifies seeking still works.
+func checkTimedTextLayout(t *testing.T, page pw.Page) {
+	t.Helper()
+	paragraph := page.Locator("#transcript .segment p").First()
+	must(t, expect(paragraph).ToHaveText("下周发布，AI 上线。"))
+	checkPageCondition(t, page, `(() => {
+		const tokens = document.querySelector('.segment p').querySelectorAll('.token');
+		const bounds = (token) => {
+			const text = document.createRange();
+			text.selectNodeContents(token);
+			return text.getBoundingClientRect();
+		};
+		return [[0, 1], [3, 4]].every(([left, right]) => {
+			const a = bounds(tokens[left]);
+			const b = bounds(tokens[right]);
+			return a.top === b.top && Math.abs(a.right - b.left) < 1;
+		});
+	})()`)
+	_, err := page.WaitForFunction(`() => document.querySelector('audio').readyState > 0`, nil)
+	must(t, err)
+	must(t, role(paragraph, "button", "发布", true).Click())
+	_, err = page.WaitForFunction(`() => document.querySelector('audio').currentTime >= 0.5`, nil)
+	must(t, err)
+	_, err = page.Evaluate(`() => { const audio = document.querySelector('audio'); audio.pause(); audio.currentTime = 0; }`)
+	must(t, err)
 }
 
 // checkNotesDraft verifies that navigating between meetings retains unsaved text.
