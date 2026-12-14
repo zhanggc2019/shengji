@@ -88,6 +88,38 @@ func checkBatchImport(t *testing.T, page pw.Page, audio pw.InputFile, video []by
 	must(t, expect(role(library, "button", "test-19")).ToBeVisible())
 }
 
+// checkAutomaticTranscription verifies batch submission, progress details and automatic queue promotion.
+func checkAutomaticTranscription(t *testing.T, page pw.Page, audio pw.InputFile, release func()) {
+	t.Helper()
+	root, dialog := page.Locator("body"), page.Locator("#import-dialog")
+	must(t, role(root, "button", "导入音视频", true).Click())
+	files := make([]pw.InputFile, 3)
+	for i := range files {
+		files[i] = audio
+		files[i].Name = fmt.Sprintf("并行录音 %d.wav", i+1)
+	}
+	must(t, dialog.GetByLabel("音频或视频文件").SetInputFiles(files))
+	must(t, dialog.GetByLabel("导入后自动转录").Check())
+	must(t, role(dialog, "button", "导入", true).Click())
+	must(t, expect(dialog).ToBeHidden())
+	must(t, expect(page.Locator("#notice")).ToContainText("已提交 3 条转录"))
+	must(t, expect(page.Locator("#transcription-queue-status")).ToContainText("条排队"))
+	must(t, expect(page.Locator("#transcription-task-title")).ToHaveText("正在转录"))
+	_, err := page.Evaluate(`() => renderTranscriptionQueue({limit: 2, tasks: [...state.transcriptionTasks.values()].map(task =>
+		task.meeting_id === state.id ? {...task, audio_seconds: 1800, processed_seconds: 450, elapsed_seconds: 120, remaining_seconds: 360} : task)})`)
+	must(t, err)
+	must(t, expect(page.Locator("#transcription-task-progress")).ToHaveAttribute("value", "25"))
+	must(t, expect(page.Locator("#transcription-task-detail")).ToContainText("预计剩余约 6 分钟"))
+	_, err = page.WaitForFunction("() => !state.busy", nil)
+	must(t, err)
+	must(t, role(page.Locator("#meeting-list"), "button", "并行录音 3").Click())
+	must(t, expect(page.Locator("#transcription-task-title")).ToHaveText("等待转录"))
+	must(t, expect(page.Locator("#transcription-task-detail")).ToContainText("队列第"))
+	release()
+	must(t, expect(role(root, "button", "发布", true)).ToBeVisible())
+	must(t, expect(page.Locator("#transcription-queue-status")).ToBeHidden())
+}
+
 // checkFFmpegGuide verifies that setup and recheck preserve the selected video.
 func checkFFmpegGuide(t *testing.T, page pw.Page, audio pw.InputFile, video []byte) {
 	const capabilityRoute = "**/api/import/capabilities"

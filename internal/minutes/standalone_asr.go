@@ -90,6 +90,10 @@ func (a *App) TranscribeAudio(ctx context.Context, input io.Reader, filename, la
 	if ext == ".wav" {
 		duration = waveDuration(head, size)
 	}
+	if err := a.acquireASR(ctx); err != nil {
+		return AudioTranscription{}, err
+	}
+	defer func() { <-a.asrSlot }()
 	segments, elapsed, err := a.transcribe(ctx, config, file.Name(), language)
 	if err != nil {
 		return AudioTranscription{}, err
@@ -107,14 +111,18 @@ func (a *App) TranscribeAudio(ctx context.Context, input io.Reader, filename, la
 	}, nil
 }
 
-// transcribe serializes inference shared by library jobs and direct ASR calls.
-func (a *App) transcribe(ctx context.Context, config Settings, filename, language string) ([]Segment, int64, error) {
+// acquireASR bounds inference shared by library jobs and direct ASR calls.
+func (a *App) acquireASR(ctx context.Context) error {
 	select {
 	case a.asrSlot <- struct{}{}:
+		return nil
 	case <-ctx.Done():
-		return nil, 0, ctx.Err()
+		return ctx.Err()
 	}
-	defer func() { <-a.asrSlot }()
+}
+
+// transcribe prepares the selected model and measures inference after a slot is acquired.
+func (a *App) transcribe(ctx context.Context, config Settings, filename, language string) ([]Segment, int64, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
@@ -129,6 +137,7 @@ func (a *App) transcribe(ctx context.Context, config Settings, filename, languag
 		return nil, 0, err
 	}
 	config.asrKey = key
+	config.asrThreads = a.asrThreads
 	started := time.Now()
 	segments, err := a.ai.Transcribe(ctx, config, filename, language)
 	return segments, time.Since(started).Milliseconds(), err

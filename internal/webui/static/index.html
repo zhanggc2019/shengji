@@ -27,6 +27,7 @@
         </div>
         <label class="search-label" for="search">会议库</label>
         <div class="search-wrap"><input id="search" type="search" placeholder="搜索会议或转录" disabled></div>
+        <p id="transcription-queue-status" class="field-hint" role="status" hidden></p>
         <div id="meeting-list" class="meeting-list"></div>
         <button id="more-button" class="quiet" hidden>加载更多</button>
         <div class="rail-end">
@@ -141,6 +142,15 @@
                   <button id="transcribe-settings" class="primary" hidden aria-describedby="transcribe-setup-hint">配置转录模型</button>
                 </div>
               </div>
+              <div id="transcription-task" class="transcription-task" hidden>
+                <div class="transcription-task-head">
+                  <strong id="transcription-task-title" role="status"></strong>
+                  <span id="transcription-task-percent" class="clock" aria-hidden="true"></span>
+                </div>
+                <progress id="transcription-task-progress" max="100" aria-label="转录进度"></progress>
+                <p id="transcription-task-detail" class="transcription-task-detail"></p>
+                <p class="field-hint">可以切换到其他会议，转录会在后台继续。</p>
+              </div>
               <p id="transcribe-setup-hint" class="field-hint" hidden>请先在模型设置下载本机转录模型。</p>
               <details id="transcription-history" class="transcription-history field-hint" hidden>
                 <summary>转录详情</summary>
@@ -248,6 +258,8 @@
       <div id="import-title-field" class="import-field">
         <label for="import-title">记录名称</label><input id="import-title" maxlength="255" placeholder="默认为文件名">
       </div>
+      <label class="checkbox"><input type="checkbox" id="import-auto-transcribe" aria-describedby="import-transcription-hint"> 导入后自动转录</label>
+      <p id="import-transcription-hint" class="field-hint" hidden>配置本机转录模型后即可使用。</p>
       <div class="dialog-actions"><button id="import-close" type="button" data-close>取消</button><button id="import-submit" class="primary" disabled>导入</button></div>
     </form>
   </dialog>

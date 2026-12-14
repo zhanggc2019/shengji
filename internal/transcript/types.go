@@ -1,6 +1,15 @@
 // Package transcript defines the transport-neutral result shared by remote and local ASR.
 package transcript
 
+// ProgressPrefix distinguishes structured progress from diagnostics in the local worker's stderr.
+const ProgressPrefix = "SHENGJI_ASR_PROGRESS "
+
+// Progress measures the amount of audio processed by a transcription attempt.
+type Progress struct {
+	ProcessedSeconds float64 `json:"processed_seconds"`
+	AudioSeconds     float64 `json:"audio_seconds"`
+}
+
 // Word is an individual timed token returned by a transcription provider.
 type Word struct {
 	Text  string  `json:"word"`

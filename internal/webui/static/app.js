@@ -42,6 +42,7 @@ const state = {
   id: "", meeting: null, list: [], query: "", page: 0, revision: -1, listVersion: 0,
   hasMeetings: false,
   recording: {state: "idle"}, busy: false, rename: false, segment: -1, online: false,
+  refreshPending: false, transcriptionTasks: new Map(), transcriptionSnapshotAt: 0,
   lastLine: null, lastWord: null, asrProfiles: [], summaryProfiles: [], savedModelSettings: null,
   initialized: false, noteDrafts: new Map(),
 };
@@ -105,6 +106,10 @@ async function run(action, background = false) {
     state.busy = false;
     submitButtons.forEach((button) => { button.disabled = false; });
     renderControls();
+    if (state.refreshPending) {
+      state.refreshPending = false;
+      void run(refreshCurrent, true);
+    }
   }
 }
 
@@ -156,10 +161,12 @@ function renderList() {
   if (!state.list.length && state.query && state.hasMeetings) list.append(elem("p", "没有匹配的会议"));
   for (const meeting of state.list) {
     const button = elem("button", undefined, "meeting-item");
+    button.dataset.meeting = meeting.id;
     button.classList.toggle("selected", meeting.id === state.id);
     if (meeting.id === state.id) button.setAttribute("aria-current", "true");
     button.append(elem("span", meeting.title), elem("small", formatDate(meeting.created_at) +
-      (meeting.duration ? " · " + formatClock(meeting.duration) : "")));
+      (meeting.duration ? " · " + formatClock(meeting.duration) : "")), elem("small", undefined, "meeting-task"));
+    renderMeetingTaskBadge(button);
     button.addEventListener("click", () => run(async () => {
       await selectMeeting(meeting.id);
       if (matchMedia("(max-width: 655px)").matches) {
@@ -288,11 +295,12 @@ function connect() {
   socket.onmessage = (message) => {
     const event = JSON.parse(message.data);
     state.recording = event.recording;
+    if (event.transcriptions) renderTranscriptionQueue(event.transcriptions);
     renderControls();
     if (event.revision !== state.revision) {
-      if (state.busy) return;
       state.revision = event.revision;
-      run(refreshCurrent, true);
+      if (state.busy) state.refreshPending = true;
+      else void run(refreshCurrent, true);
     }
   };
   socket.onclose = () => {
@@ -350,6 +358,86 @@ function renderJob(kind, target) {
   node.classList.toggle("danger", job?.state === "failed");
 }
 
+// transcriptionPercent keeps the job in progress until the transcript has been saved.
+function transcriptionPercent(task) {
+  if (!task.audio_seconds || !task.processed_seconds) return null;
+  return Math.min(99, Math.floor(100 * task.processed_seconds / task.audio_seconds));
+}
+
+// renderMeetingTaskBadge updates one sidebar label without replacing its focusable meeting button.
+function renderMeetingTaskBadge(button) {
+  const badge = button.querySelector(".meeting-task");
+  const task = state.transcriptionTasks.get(button.dataset.meeting);
+  badge.hidden = !task;
+  if (!task) {
+    badge.textContent = "";
+    return;
+  }
+  const percent = transcriptionPercent(task);
+  const text = task.state === "queued" ? "排队第 " + task.position + " 位" : "转录中" + (percent === null ? "" : " · " + percent + "%");
+  if (badge.textContent !== text) badge.textContent = text;
+  badge.dataset.state = task.state;
+}
+
+// renderTranscriptionQueue applies live progress without reloading the meeting or interrupting playback.
+function renderTranscriptionQueue(queue) {
+  state.transcriptionTasks = new Map(queue.tasks.map((task) => [task.meeting_id, task]));
+  state.transcriptionSnapshotAt = performance.now();
+  const running = queue.tasks.filter((task) => task.state === "running").length;
+  const queued = queue.tasks.length - running;
+  const summary = $("transcription-queue-status");
+  summary.hidden = !queue.tasks.length;
+  const text = queue.tasks.length ? running + " 条转录中 · " + queued + " 条排队" : "";
+  if (summary.textContent !== text) summary.textContent = text;
+  summary.title = "同时最多转录 " + queue.limit + " 条录音";
+  document.querySelectorAll(".meeting-item").forEach(renderMeetingTaskBadge);
+  renderTranscriptionTask();
+}
+
+// renderTranscriptionTask shows the selected recording's progress or its place in the queue.
+function renderTranscriptionTask() {
+  const latest = state.meeting?.jobs?.find((job) => job.kind === "transcription");
+  const fallback = latest && ["queued", "running"].includes(latest.state) ? latest : null;
+  const live = state.transcriptionTasks.get(state.id);
+  const task = live || fallback;
+  const card = $("transcription-task");
+  card.hidden = !task;
+  $("transcribe-status").hidden = Boolean(task);
+  const empty = $("transcript").querySelector(".empty-text");
+  if (empty) empty.hidden = Boolean(task);
+  if (!task) return;
+
+  const queued = task.state === "queued";
+  card.dataset.state = task.state;
+  const title = $("transcription-task-title");
+  const heading = queued ? "等待转录" : "正在转录";
+  if (title.textContent !== heading) title.textContent = heading;
+  const bar = $("transcription-task-progress");
+  bar.hidden = queued;
+  const percent = transcriptionPercent(task);
+  $("transcription-task-percent").textContent = percent === null ? "" : percent + "%";
+  if (percent === null) bar.removeAttribute("value");
+  else bar.value = percent;
+
+  const detail = $("transcription-task-detail");
+  if (queued) {
+    detail.textContent = task.position ? "队列第 " + task.position + " 位，空闲后自动开始。" : "已加入队列，空闲后自动开始。";
+    return;
+  }
+  const parts = [];
+  const duration = task.audio_seconds || state.meeting?.duration;
+  if (duration) parts.push(percent === null ? "音频时长 " + formatClock(duration) :
+    "已处理 " + formatClock(task.processed_seconds) + " / " + formatClock(duration));
+  if (live) {
+    const sinceSnapshot = (performance.now() - state.transcriptionSnapshotAt) / 1000;
+    parts.push("已用 " + formatClock((task.elapsed_seconds || 0) + sinceSnapshot));
+    const remaining = task.remaining_seconds - sinceSnapshot;
+    if (remaining > 0) parts.push("预计剩余约 " + Math.ceil(remaining / 60) + " 分钟");
+  }
+  if (percent === null) parts.push("正在等待识别结果");
+  detail.textContent = parts.join(" · ");
+}
+
 // renderMeeting updates the view without resetting a playing recording or unsaved notes.
 function renderMeeting(meeting) {
   state.meeting = meeting;
@@ -385,6 +473,7 @@ function renderMeeting(meeting) {
   renderSummary(meeting.summary);
   renderJob("transcription", "transcribe-status");
   renderJob("summary", "summary-status");
+  renderTranscriptionTask();
   renderControls();
 }
 
@@ -474,7 +563,8 @@ function renderControls() {
   const meeting = state.meeting;
   const active = Boolean(current.meeting_id);
   const owns = active && current.meeting_id === meeting?.id;
-  const pending = (meeting?.jobs || []).some((job) => job.state === "running" || job.state === "queued");
+  const pending = state.transcriptionTasks.has(meeting?.id) ||
+    (meeting?.jobs || []).some((job) => job.state === "running" || job.state === "queued");
   const hasAudio = Boolean(meeting?.has_audio);
   renderRecorder(current, active, owns, hasAudio, pending);
   $("save-notes").disabled = !meeting || (state.noteDrafts.get(meeting.id) ?? meeting.notes) === meeting.notes;
@@ -898,6 +988,8 @@ function showImportQueue() {
 function updateImportSubmit() {
   $("import-submit").disabled = state.busy || $("import-file").disabled ||
     importQueue.length > maxImportFiles || !importQueue.some(canImportFile);
+  $("import-auto-transcribe").disabled = $("import-file").disabled || Boolean(state.asrNeedsModel);
+  $("import-transcription-hint").hidden = !state.asrNeedsModel;
 }
 
 // checkImportTool rechecks the service host and never requests the selected files.
@@ -978,7 +1070,10 @@ async function importSelectedFiles() {
   const title = $("import-title");
   const close = $("import-close");
   const mode = $("import-mode");
+  const autoTranscribe = $("import-auto-transcribe").checked && !state.asrNeedsModel;
   const failures = [];
+  const queueFailures = [];
+  let queued = 0;
   let first;
   fileInput.disabled = title.disabled = close.disabled = mode.disabled = true;
   showImportQueue();
@@ -990,24 +1085,37 @@ async function importSelectedFiles() {
       body.append("mode", mode.value);
       if (useTitle) body.append("title", title.value);
       body.append("audio", entry.file);
+      let meeting;
       try {
-        const meeting = await api("/api/import", "POST", body);
-        first ??= meeting.id;
+        meeting = await api("/api/import", "POST", body);
       } catch (error) {
         entry.error = await importFailureMessage(error, entry.file);
         failures.push(entry);
+        continue;
+      }
+      first ??= meeting.id;
+      if (autoTranscribe) {
+        try {
+          await api(pathFor(meeting.id) + "/jobs/transcription", "POST", {language: "auto"});
+          queued++;
+        } catch (error) {
+          queueFailures.push(error.message);
+        }
       }
     }
     const processed = files.length - failures.length;
     importQueue = [...pending, ...failures];
-    progress.textContent = "已导入 " + processed + " 个文件";
+    const queueWarning = queueFailures.length ? queueFailures.length + " 条转录未能提交。" + queueFailures[0] : "";
+    progress.textContent = "已导入 " + processed + " 个文件" + (autoTranscribe ? " · 已提交 " + queued + " 条转录" : "");
     if (failures.length) {
-      notify(failures.length + " 个文件导入失败，请查看文件名下方的原因和处理方法。");
+      notify(failures.length + " 个文件导入失败，请查看文件名下方的原因和处理方法。" + queueWarning);
     } else if (pending.some(({sizeError}) => sizeError)) {
-      notify("有文件无法导入，请查看文件名下方的原因。");
+      notify("有文件无法导入，请查看文件名下方的原因。" + queueWarning);
     } else if (!pending.length) {
       dialog.close();
-      notify(progress.textContent, "success");
+      notify(queueWarning || progress.textContent, queueWarning ? "warning" : "success");
+    } else if (queueWarning) {
+      notify(queueWarning);
     }
     if (first) {
       await selectMeeting(first);
@@ -1336,5 +1444,8 @@ function wireEvents() {
 wireEvents();
 connectDesktopUpdates();
 connect();
+window.setInterval(() => {
+  if (state.transcriptionTasks.get(state.id)?.state === "running") renderTranscriptionTask();
+}, 1000);
 run(refreshCurrent, true);
 void loadAppInfo();

@@ -566,8 +566,9 @@ func (a *App) respondSettings(w http.ResponseWriter, r *http.Request, config Set
 }
 
 type browserEvent struct {
-	Revision  uint64     `json:"revision"`
-	Recording recordView `json:"recording"`
+	Revision       uint64              `json:"revision"`
+	Recording      recordView          `json:"recording"`
+	Transcriptions *transcriptionQueue `json:"transcriptions,omitempty"`
 }
 
 // events coalesces snapshots and bounds writes when the browser stops consuming them.
@@ -584,17 +585,26 @@ func (a *App) events(w http.ResponseWriter, r *http.Request) {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	var previous browserEvent
+	var previousProgress uint64
 	lastSent := time.Time{}
 	for {
-		event := browserEvent{a.revision.Load(), a.liveRecording()}
-		if event != previous || time.Since(lastSent) >= 20*time.Second {
+		event := browserEvent{Revision: a.revision.Load(), Recording: a.liveRecording()}
+		progress := a.transcriptions.revision.Load()
+		refreshQueue := event.Revision != previous.Revision || progress != previousProgress || time.Since(lastSent) >= 20*time.Second
+		if refreshQueue || event.Recording != previous.Recording {
+			if refreshQueue {
+				event.Transcriptions, err = a.liveTranscriptions(ctx)
+				if err != nil && ctx.Err() == nil {
+					log.Printf("读取转录队列失败: %v", err)
+				}
+			}
 			writeCtx, done := context.WithTimeout(ctx, 2*time.Second)
 			err = wsjson.Write(writeCtx, conn, event)
 			done()
 			if err != nil {
 				return
 			}
-			previous, lastSent = event, time.Now()
+			previous, previousProgress, lastSent = event, progress, time.Now()
 		}
 		select {
 		case <-ctx.Done():

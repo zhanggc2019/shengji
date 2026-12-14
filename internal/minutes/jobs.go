@@ -8,7 +8,10 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"sync"
 	"time"
+
+	"github.com/zhanggc2019/shengji/internal/transcript"
 )
 
 // AI implements the two provider operations used by the durable worker.
@@ -24,43 +27,68 @@ func (a *App) jobActive(id string) (bool, error) {
 	return active, err
 }
 
-// nextJob claims the oldest queued request before running external I/O.
-func (a *App) nextJob() (Job, error) {
+// nextJob claims the oldest queued request of this kind before running external I/O.
+func (a *App) nextJob(kind string) (Job, error) {
 	var j Job
-	err := a.db.QueryRow(`UPDATE jobs SET state='running' WHERE id=(SELECT id FROM jobs WHERE state='queued' ORDER BY id LIMIT 1)
-		RETURNING id,meeting_id,kind,state,language,error,config`).Scan(&j.ID, &j.MeetingID, &j.Kind, &j.State, &j.Language, &j.Error, &j.config)
+	err := a.db.QueryRowContext(a.ctx, `UPDATE jobs SET state='running' WHERE id=(SELECT id FROM jobs WHERE state='queued' AND kind=? ORDER BY id LIMIT 1)
+		RETURNING id,meeting_id,kind,state,language,error,config`, kind).Scan(&j.ID, &j.MeetingID, &j.Kind, &j.State, &j.Language, &j.Error, &j.config)
 	return j, err
 }
 
-// work drains the durable queue serially to avoid unbounded requests and overlapping results.
+// work runs a bounded pool for transcription and a separate worker for summaries.
 func (a *App) work() {
 	defer close(a.done)
+	var workers sync.WaitGroup
+	for range cap(a.asrSlot) {
+		workers.Go(func() { a.workKind("transcription", a.asrWake) })
+	}
+	workers.Go(func() { a.workKind("summary", a.summaryWake) })
+	workers.Wait()
+}
+
+// workKind drains one queue and waits when there are no jobs of its kind.
+func (a *App) workKind(kind string, wake <-chan struct{}) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	for {
+	for a.ctx.Err() == nil {
+		err := a.runNextJob(kind)
+		if err == nil {
+			continue
+		}
+		if !errors.Is(err, sql.ErrNoRows) && a.ctx.Err() == nil {
+			log.Printf("处理任务失败: %v", err)
+		}
 		select {
 		case <-a.ctx.Done():
 			return
-		case <-a.wake:
+		case <-wake:
 		case <-ticker.C:
 		}
-		for a.ctx.Err() == nil {
-			j, err := a.nextJob()
-			if errors.Is(err, sql.ErrNoRows) {
-				break
-			}
-			if err != nil {
-				log.Printf("读取任务失败: %v", err)
-				break
-			}
-			a.revision.Add(1)
-			if err = a.runJob(j); err != nil {
-				log.Printf("保存任务 %d 状态失败: %v", j.ID, err)
-				break
-			}
-			a.revision.Add(1)
-		}
 	}
+}
+
+// runNextJob claims a transcription only when a slot shared with direct ASR is available.
+func (a *App) runNextJob(kind string) error {
+	if kind == "transcription" {
+		if err := a.acquireASR(a.ctx); err != nil {
+			return err
+		}
+		defer func() { <-a.asrSlot }()
+	}
+	job, err := a.nextJob(kind)
+	if err != nil {
+		return err
+	}
+	if kind == "transcription" {
+		a.transcriptions.start(job.ID)
+		defer a.transcriptions.finish(job.ID)
+	}
+	a.revision.Add(1)
+	defer a.revision.Add(1)
+	if err := a.runJob(job); err != nil {
+		return fmt.Errorf("任务 %d: %w", job.ID, err)
+	}
+	return nil
 }
 
 // runJob validates the provider result before replacing any existing transcript or summary.
@@ -91,6 +119,7 @@ func (a *App) runJob(job Job) error {
 					err = errors.New("没有可转录的音频")
 					break
 				}
+				config.asrProgress = func(progress transcript.Progress) { a.transcriptions.update(job.ID, progress) }
 				var elapsed int64
 				segments, elapsed, err = a.transcribe(a.ctx, config, filepath.Join(a.dir, "audio", m.audio), job.Language)
 				job.TranscriptionMetrics = &TranscriptionMetrics{AudioSeconds: m.Duration, ElapsedMS: elapsed}

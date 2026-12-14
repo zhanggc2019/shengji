@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,7 +49,17 @@ func TestBrowserSmoke(t *testing.T) {
 		must(t, err)
 	}
 	audio := audioFixture()
-	provider := httptest.NewServer(http.HandlerFunc(providerDouble))
+	var batchGate atomic.Pointer[chan struct{}]
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if gate := batchGate.Load(); gate != nil && r.URL.Path == "/v1/audio/transcriptions" {
+			select {
+			case <-*gate:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		providerDouble(w, r)
+	}))
 	t.Cleanup(provider.Close)
 	url, cdp := startApp(t, binary, *desktopRun)
 
@@ -99,6 +110,11 @@ func TestBrowserSmoke(t *testing.T) {
 	checkNarrowWorkspace(t, edge, url)
 	checkShortWorkspace(t, edge, url)
 	checkBatchImport(t, page, audio, video)
+	gate := make(chan struct{})
+	batchGate.Store(&gate)
+	release := sync.OnceFunc(func() { close(gate); batchGate.Store(nil) })
+	defer release()
+	checkAutomaticTranscription(t, page, audio, release)
 	checkFFmpegGuide(t, page, audio, video)
 	checkPureTranscript(t, page, audio)
 	checkModelChoices(t, page)

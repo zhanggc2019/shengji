@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -93,10 +94,12 @@ type Settings struct {
 	LLMModel    string `json:"llm_model"`
 	Provider    string `json:"provider"`
 	asrKey      string
+	asrThreads  int
+	asrProgress func(transcript.Progress)
 	summaryKey  string
 }
 
-// App owns a database, one recorder, and one persistent job worker.
+// App owns a database, one recorder, and the workers for the persistent job queue.
 type App struct {
 	db             *sql.DB
 	lock           *sql.DB
@@ -104,10 +107,13 @@ type App struct {
 	capture        Capture
 	ai             AI
 	asrSlot        chan struct{}
+	asrThreads     int
+	transcriptions transcriptionRuns
 	ctx            context.Context
 	cancel         context.CancelFunc
 	done           chan struct{}
-	wake           chan struct{}
+	asrWake        chan struct{}
+	summaryWake    chan struct{}
 	revision       atomic.Uint64
 	mu             sync.Mutex
 	recording      *recording
@@ -166,7 +172,14 @@ func Open(root string, capture Capture, ai AI) (*App, error) {
 	}
 	db.SetMaxOpenConns(1)
 	ctx, cancel := context.WithCancel(context.Background())
-	a := &App{db: db, lock: lock, dir: root, capture: capture, ai: ai, asrSlot: make(chan struct{}, 1), ctx: ctx, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
+	processors := runtime.GOMAXPROCS(0)
+	parallel := max(1, min(2, processors/2))
+	a := &App{
+		db: db, lock: lock, dir: root, capture: capture, ai: ai, ctx: ctx, cancel: cancel, done: make(chan struct{}),
+		asrSlot: make(chan struct{}, parallel), asrThreads: min(4, processors/parallel),
+		asrWake: make(chan struct{}, parallel), summaryWake: make(chan struct{}, 1),
+		transcriptions: transcriptionRuns{active: make(map[int64]transcriptionRun)},
+	}
 	a.modelDownloads = make(map[string]localModelStatus)
 	if a.ai == nil {
 		a.ai = &HTTPAI{}
@@ -412,11 +425,13 @@ func (a *App) saveSettings(config Settings, changes ...credentialChange) error {
 	return tx.Commit()
 }
 
-// notify advances the browser revision and wakes the durable job worker.
+// notify advances the browser revision and wakes the durable job workers.
 func (a *App) notify() {
 	a.revision.Add(1)
-	select {
-	case a.wake <- struct{}{}:
-	default:
+	for _, wake := range []chan struct{}{a.asrWake, a.summaryWake} {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
 	}
 }

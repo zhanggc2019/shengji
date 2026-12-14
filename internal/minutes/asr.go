@@ -1,6 +1,7 @@
 package minutes
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -13,10 +14,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/zhanggc2019/shengji/internal/asrmodel"
+	"github.com/zhanggc2019/shengji/internal/transcript"
 )
 
 // ASRProfile supplies the connection defaults displayed by both user interfaces.
@@ -91,6 +94,7 @@ type asrPlan struct {
 	language string
 	words    bool
 	limit    int64
+	progress func(transcript.Progress)
 }
 
 // transcriptionPlan isolates provider-specific output formats and credentials from the job worker.
@@ -102,6 +106,7 @@ func (p *HTTPAI) transcriptionPlan(c Settings, language string) (asrPlan, error)
 		language: language,
 		words:    true,
 		limit:    24_000_000,
+		progress: c.asrProgress,
 	}
 	switch c.ASRProvider {
 	case "openai":
@@ -206,6 +211,8 @@ func transcribeLongWAV(ctx context.Context, plan asrPlan, f *os.File, size int64
 		return nil, errors.New("该 ASR 的单次上传上限为 24 MB。应用录制的 WAV 可自动分段，其他格式请先分割或改用本机模型")
 	}
 	step := (plan.limit - 44) &^ 1
+	bytesPerSecond := float64(sampleRate * 2)
+	duration := float64(size-44) / bytesPerSecond
 	var all []Segment
 	for offset := int64(0); offset < size-44; offset += step {
 		amount := min(step, size-44-offset)
@@ -215,7 +222,7 @@ func transcribeLongWAV(ctx context.Context, plan asrPlan, f *os.File, size int64
 			return nil, fmt.Errorf("录音分段 %d 转录失败: %w", offset/step+1, err)
 		}
 		for i := range segments {
-			delta := float64(offset) / (sampleRate * 2)
+			delta := float64(offset) / bytesPerSecond
 			segments[i].Start += delta
 			segments[i].End += delta
 			for j := range segments[i].Words {
@@ -224,6 +231,9 @@ func transcribeLongWAV(ctx context.Context, plan asrPlan, f *os.File, size int64
 			}
 		}
 		all = append(all, segments...)
+		if plan.progress != nil {
+			plan.progress(transcript.Progress{ProcessedSeconds: float64(offset+amount) / bytesPerSecond, AudioSeconds: duration})
+		}
 	}
 	return all, nil
 }
@@ -246,14 +256,26 @@ func (p *HTTPAI) transcribeLocal(ctx context.Context, c Settings, path, language
 	}
 	cmd := exec.CommandContext(ctx, exe, "--family", c.ASRModel, "--model-dir", c.ASRModelDir, "--audio", path, "--language", language)
 	hideNativeConsole(cmd)
-	var diagnostics bytes.Buffer
-	cmd.Stderr = &diagnostics
+	// Older external workers ignore these environment options and keep their existing output protocol.
+	if c.asrThreads > 0 {
+		cmd.Env = append(cmd.Environ(), "SHENGJI_ASR_THREADS="+strconv.Itoa(c.asrThreads))
+	}
+	if c.asrProgress != nil {
+		cmd.Env = append(cmd.Environ(), "SHENGJI_ASR_PROGRESS=1")
+	}
+	reader, writer := io.Pipe()
+	cmd.Stderr = writer
+	diagnostics := make(chan string, 1)
+	go func() { diagnostics <- readLocalASRDiagnostics(reader, c.asrProgress) }()
 	result, err := cmd.Output()
+	_ = writer.Close()
+	detail := <-diagnostics
+	_ = reader.Close()
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		message := strings.TrimSpace(diagnostics.String())
+		message := strings.TrimSpace(detail)
 		if message == "" {
 			message = err.Error()
 		}
@@ -266,4 +288,30 @@ func (p *HTTPAI) transcribeLocal(ctx context.Context, c Settings, path, language
 		return nil, errors.New("离线识别返回了无效结果")
 	}
 	return segments, nil
+}
+
+// readLocalASRDiagnostics forwards structured updates and retains a bounded failure message.
+func readLocalASRDiagnostics(reader io.Reader, report func(transcript.Progress)) string {
+	var diagnostics strings.Builder
+	const limit = 4096
+	scanner := bufio.NewScanner(reader)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if raw, ok := strings.CutPrefix(line, transcript.ProgressPrefix); ok {
+			var progress transcript.Progress
+			if report != nil && json.Unmarshal([]byte(raw), &progress) == nil {
+				report(progress)
+			}
+			continue
+		}
+		if room := limit - diagnostics.Len(); room > 0 {
+			diagnostics.WriteString(line[:min(room, len(line))])
+			if diagnostics.Len() < limit {
+				diagnostics.WriteByte('\n')
+			}
+		}
+	}
+	// Drain any remaining diagnostics if a native log line exceeded the scanner limit.
+	_, _ = io.Copy(io.Discard, reader)
+	return diagnostics.String()
 }

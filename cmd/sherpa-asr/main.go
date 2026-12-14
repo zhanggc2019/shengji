@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"time"
 
 	sherpa "github.com/k2-fsa/sherpa-onnx-go-windows"
 	"github.com/zhanggc2019/shengji/internal/asrmodel"
@@ -23,6 +25,8 @@ type options struct {
 	dir      string
 	audio    string
 	language string
+	threads  int
+	progress bool
 }
 
 const pcmRate = 16000
@@ -35,6 +39,11 @@ func main() {
 	flag.StringVar(&opt.audio, "audio", "", "input PCM16 mono WAV")
 	flag.StringVar(&opt.language, "language", "auto", "recognition language")
 	flag.Parse()
+	opt.threads = min(4, runtime.NumCPU())
+	if threads, err := strconv.Atoi(os.Getenv("SHENGJI_ASR_THREADS")); err == nil && threads > 0 {
+		opt.threads = min(opt.threads, threads)
+	}
+	opt.progress = os.Getenv("SHENGJI_ASR_PROGRESS") == "1"
 	segments, err := recognize(opt)
 	if err == nil {
 		err = json.NewEncoder(os.Stdout).Encode(segments)
@@ -62,7 +71,7 @@ func makeRecognizer(opt options) (*sherpa.OfflineRecognizer, error) {
 	}
 	config := sherpa.OfflineRecognizerConfig{
 		FeatConfig:     sherpa.FeatureConfig{SampleRate: pcmRate, FeatureDim: 80},
-		ModelConfig:    sherpa.OfflineModelConfig{NumThreads: min(4, runtime.NumCPU()), Provider: "cpu"},
+		ModelConfig:    sherpa.OfflineModelConfig{NumThreads: opt.threads, Provider: "cpu"},
 		DecodingMethod: "greedy_search",
 	}
 	switch opt.family {
@@ -125,6 +134,8 @@ func recognize(opt options) ([]transcript.Segment, error) {
 	if wave == nil || wave.SampleRate < 1 || len(wave.Samples) == 0 {
 		return nil, errors.New("本机模式需要 16 位单声道 PCM WAV")
 	}
+	report := waveProgress(wave, opt.progress)
+	report(0)
 	rec, err := makeRecognizer(opt)
 	if err != nil {
 		return nil, err
@@ -136,25 +147,42 @@ func recognize(opt options) ([]transcript.Segment, error) {
 	}
 	vadPath := filepath.Join(opt.dir, "silero_vad.onnx")
 	if _, err = os.Stat(vadPath); err == nil && wave.SampleRate == pcmRate {
-		return detectSpeech(rec, wave, vadPath, languageHint)
+		return detectSpeech(rec, wave, vadPath, languageHint, report)
 	}
 	// Short fixed spans bound model memory when the optional VAD file is absent.
 	result := []transcript.Segment{}
 	step := wave.SampleRate * 25
 	for start := 0; start < len(wave.Samples); start += step {
-		segment, err := decode(rec, wave.Samples[start:min(start+step, len(wave.Samples))], start, wave.SampleRate, languageHint)
+		end := min(start+step, len(wave.Samples))
+		segment, err := decode(rec, wave.Samples[start:end], start, wave.SampleRate, languageHint)
 		if err != nil {
 			return nil, err
 		}
 		if segment.Text != "" {
 			result = append(result, segment)
 		}
+		report(end)
 	}
 	return result, nil
 }
 
+// waveProgress sends throttled audio offsets without mixing updates into the final JSON result.
+func waveProgress(wave *sherpa.Wave, enabled bool) func(int) {
+	var sent time.Time
+	samples, rate := len(wave.Samples), float64(wave.SampleRate)
+	return func(processed int) {
+		if !enabled || (processed != samples && time.Since(sent) < time.Second) {
+			return
+		}
+		value := transcript.Progress{ProcessedSeconds: float64(processed) / rate, AudioSeconds: float64(samples) / rate}
+		data, _ := json.Marshal(value)
+		_, _ = fmt.Fprintf(os.Stderr, "%s%s\n", transcript.ProgressPrefix, data)
+		sent = time.Now()
+	}
+}
+
 // detectSpeech follows Sherpa's VAD plus offline ASR pattern with bounded speech spans.
-func detectSpeech(rec *sherpa.OfflineRecognizer, wave *sherpa.Wave, vadPath, languageHint string) ([]transcript.Segment, error) {
+func detectSpeech(rec *sherpa.OfflineRecognizer, wave *sherpa.Wave, vadPath, languageHint string, report func(int)) ([]transcript.Segment, error) {
 	config := sherpa.VadModelConfig{
 		SileroVad:  sherpa.SileroVadModelConfig{Model: vadPath, Threshold: 0.5, MinSilenceDuration: 0.35, MinSpeechDuration: 0.2, WindowSize: 512, MaxSpeechDuration: 25},
 		SampleRate: pcmRate, NumThreads: 1, Provider: "cpu",
@@ -194,11 +222,13 @@ func detectSpeech(rec *sherpa.OfflineRecognizer, wave *sherpa.Wave, vadPath, lan
 		if err := drain(); err != nil {
 			return nil, err
 		}
+		report(start)
 	}
 	vad.Flush()
 	if err := drain(); err != nil {
 		return nil, err
 	}
+	report(len(wave.Samples))
 	return output, nil
 }
 
