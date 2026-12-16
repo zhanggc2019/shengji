@@ -4,8 +4,8 @@ const $ = (id) => document.getElementById(id);
 const panelNames = ["transcript", "summary", "notes"];
 const meetingPreference = "shengji.meeting";
 const maxImportFiles = 20;
-const maxAudioImportBytes = 500 * 1024 ** 2;
-const maxVideoImportBytes = 2 * 1024 ** 3;
+const maxAudioImportBytes = 2 * 1024 ** 3;
+const maxVideoImportBytes = 4 * 1024 ** 3;
 const videoExtension = /\.(?:mp4|mov|m4v|mkv|avi)$/i;
 const importFFmpegMessages = {
   checking: "正在检测 FFmpeg…",
@@ -43,7 +43,7 @@ const state = {
   id: "", meeting: null, list: [], query: "", page: 0, revision: -1, listVersion: 0,
   hasMeetings: false,
   recording: {state: "idle"}, busy: false, rename: false, segment: -1, online: false,
-  refreshPending: false, transcriptionTasks: new Map(), transcriptionSnapshotAt: 0,
+  refreshing: null, refreshPending: false, transcriptionTasks: new Map(), transcriptionSnapshotAt: 0,
   lastLine: null, lastWord: null, asrProfiles: [], summaryProfiles: [], savedModelSettings: null,
   initialized: false, noteDrafts: new Map(),
 };
@@ -101,17 +101,34 @@ async function run(action, background = false) {
     submitButtons.forEach((button) => { button.disabled = true; });
     notify("");
   }
-  try { await action(); }
-  catch (error) { notify(error.message); }
+  try {
+    if (state.refreshing) {
+      const meeting = state.id;
+      await state.refreshing;
+      // A meeting deleted by another client must not redirect this action to its replacement.
+      if (meeting && meeting !== state.id) return;
+    }
+    await action();
+  } catch (error) { notify(error.message); }
   finally {
     state.busy = false;
     submitButtons.forEach((button) => { button.disabled = false; });
     renderControls();
-    if (state.refreshPending) {
-      state.refreshPending = false;
-      void run(refreshCurrent, true);
-    }
+    if (state.refreshPending) requestRefresh();
   }
+}
+
+// requestRefresh coalesces socket updates without disabling buttons between pointer down and click.
+function requestRefresh() {
+  if (state.busy || state.refreshing) {
+    state.refreshPending = true;
+    return;
+  }
+  state.refreshPending = false;
+  state.refreshing = refreshCurrent().catch((error) => notify(error.message)).finally(() => {
+    state.refreshing = null;
+    if (state.refreshPending && !state.busy) requestRefresh();
+  });
 }
 
 // formatClock formats seconds without losing the hour on long meetings.
@@ -165,12 +182,16 @@ function renderList() {
     button.dataset.meeting = meeting.id;
     button.classList.toggle("selected", meeting.id === state.id);
     if (meeting.id === state.id) button.setAttribute("aria-current", "true");
-    button.append(elem("span", meeting.title), elem("small", formatDate(meeting.created_at) +
-      (meeting.duration ? " · " + formatClock(meeting.duration) : "")), elem("small", undefined, "meeting-task"));
+    const time = elem("small", undefined, "meeting-time");
+    const date = new Date(meeting.created_at);
+    const dateLabel = date.toLocaleString("zh-CN", {dateStyle: "short", timeStyle: "short"});
+    time.append(elem("time", dateLabel));
+    if (meeting.duration) time.append(elem("time", formatClock(meeting.duration)));
+    button.append(elem("span", meeting.title), time, elem("small", undefined, "meeting-task"));
     renderMeetingTaskBadge(button);
     button.addEventListener("click", () => run(async () => {
       await selectMeeting(meeting.id);
-      if (matchMedia("(max-width: 655px)").matches) {
+      if (matchMedia("(max-width: 720px)").matches) {
         setLibraryOpen(false);
         $("title").focus();
       }
@@ -267,11 +288,12 @@ function renderLibraryState() {
 function renderASRStatus(config) {
   const service = state.asrProfiles.find((profile) => profile.id === config.asr_provider);
   const model = service?.local ? localModelHelp.get(config.asr_model)?.name || config.asr_model : config.asr_model;
-  const label = service?.local ? "本机离线" : service?.name || config.asr_provider;
+  const label = service?.local ? "离线" : service?.name || config.asr_provider;
   state.asrNeedsModel = Boolean(service?.local && !config.asr_model_ready);
   $("transcribe-speaker-hint").textContent = service?.local ? localSpeakerHelp : "";
   const status = $("active-asr");
-  status.textContent = "转录：" + label + " · " + model;
+  status.textContent = label + " · " + model;
+  status.title = "转录模型：" + status.textContent;
   if (state.asrNeedsModel) status.append(" ", elem("span", "（待下载）", "asr-pending"));
   renderControls();
 }
@@ -301,8 +323,7 @@ function connect() {
     renderControls();
     if (event.revision !== state.revision) {
       state.revision = event.revision;
-      if (state.busy) state.refreshPending = true;
-      else void run(refreshCurrent, true);
+      requestRefresh();
     }
   };
   socket.onclose = () => {
@@ -327,6 +348,9 @@ function showPanel(name) {
     const selected = panel === name;
     const tab = $(panel + "-tab");
     $(panel + "-panel").hidden = !selected;
+    $(panel + "-actions").hidden = !selected;
+    const exports = $(panel + "-export");
+    if (!selected && exports) exports.open = false;
     tab.setAttribute("aria-selected", String(selected));
     tab.tabIndex = selected ? 0 : -1;
   }
@@ -574,6 +598,13 @@ function renderControls() {
   const hasTranscript = Boolean(meeting?.segments?.length);
   const needsModel = hasAudio && state.asrNeedsModel && !pending;
   const exportMenu = $("export-menu");
+  const hasSummary = meeting?.mode !== "transcript" && Boolean(meeting?.summary?.trim());
+  const transcriptExport = $("transcript-export");
+  const summaryExport = $("summary-export");
+  transcriptExport.hidden = !hasTranscript;
+  summaryExport.hidden = !hasSummary;
+  if (transcriptExport.hidden) transcriptExport.open = false;
+  if (summaryExport.hidden) summaryExport.open = false;
   const hasDocument = Boolean(hasTranscript || meeting?.summary || meeting?.notes);
   exportMenu.hidden = !(hasAudio || hasDocument);
   if (exportMenu.hidden) exportMenu.open = false;
@@ -595,7 +626,8 @@ function renderControls() {
     if (empty.textContent !== text) empty.textContent = text;
   }
   $("summary-button").disabled = state.busy || !meeting?.segments?.length || pending || owns;
-  $("summary-button").textContent = meeting?.summary ? "重新生成纪要" : "生成纪要";
+  $("summary-button").textContent = hasSummary ? "重新生成纪要" : "生成纪要";
+  $("summary-button").classList.toggle("primary", !hasSummary);
 }
 
 // appendTimedText keeps the provider's original punctuation and normalization while linking matched tokens.
@@ -628,7 +660,7 @@ function renderSegments(segments) {
   if (!segments.length) transcript.append(elem("p", "暂无转录。录制或导入音视频后可生成。", "empty-text"));
   for (const [index, segment] of segments.entries()) {
     const row = elem("div", undefined, "segment");
-    const meta = elem("div");
+    const meta = elem("div", undefined, "segment-meta");
     const stamp = elem("button", formatClock(segment.start), "stamp");
     stamp.title = "播放此处";
     stamp.disabled = !(segment.end > segment.start);
@@ -637,7 +669,8 @@ function renderSegments(segments) {
     if (state.meeting.mode !== "transcript") meta.append(elem("small", segment.speaker || "发言人"));
     const paragraph = elem("p");
     appendTimedText(paragraph, segment);
-    const edit = elem("button", "编辑", "quiet segment-edit");
+    const edit = elem("button", undefined, "quiet segment-edit");
+    edit.title = "编辑转录片段";
     edit.setAttribute("aria-label", "编辑转录片段 " + (index + 1));
     edit.addEventListener("click", () => openSegment(index));
     row.append(meta, paragraph, edit);
@@ -961,8 +994,8 @@ function importSizeError(file) {
     ? file.size.toLocaleString("zh-CN") + " 字节"
     : (file.size / bytesPerMiB).toFixed(1) + " MiB";
   return video
-    ? "视频大小为 " + size + "，超过 2 GiB 上限。请剪短视频后重新导入。"
-    : "音频大小为 " + size + "，超过 500 MiB 上限。请拆分音频后重新导入。";
+    ? "视频大小为 " + size + "，超过 4 GiB 上限。请剪短视频后重新导入。"
+    : "音频大小为 " + size + "，超过 2 GiB 上限。请拆分音频后重新导入。";
 }
 
 // canImportFile skips oversized files and keeps videos pending while FFmpeg is unavailable.
@@ -1300,11 +1333,21 @@ function connectDesktopUpdates() {
   webview.postMessage("shengji:update:status");
 }
 
+// toggleSidebar makes room for text in wide windows independently of the mobile library menu.
+function toggleSidebar() {
+  const collapsed = document.querySelector(".workspace").toggleAttribute("data-sidebar-collapsed");
+  const button = $("sidebar-toggle");
+  button.setAttribute("aria-expanded", String(!collapsed));
+  button.title = collapsed ? "展开会议库" : "收起会议库";
+  button.setAttribute("aria-label", button.title);
+}
+
 // wireEvents binds the shared browser UI to the local Go API.
 function wireEvents() {
   $("new-button").onclick = $("empty-new").onclick = () => openMeetingDialog();
   $("edit-title").onclick = () => { $("meeting-menu").open = false; openMeetingDialog(true); };
   $("library-toggle").onclick = (event) => setLibraryOpen(event.currentTarget.getAttribute("aria-expanded") !== "true");
+  $("sidebar-toggle").onclick = toggleSidebar;
   document.addEventListener("pointerdown", (event) => {
     const toggle = $("library-toggle");
     if (toggle.getAttribute("aria-expanded") === "true" && !toggle.closest(".library").contains(event.target)) setLibraryOpen(false);
@@ -1388,14 +1431,17 @@ function wireEvents() {
     if (state.id === id) renderMeeting(meeting);
     notify("笔记已保存", "success");
   });
-  for (const button of $("export-menu").querySelectorAll("[data-export]")) {
+  for (const button of document.querySelectorAll("[data-export]")) {
     button.onclick = () => {
+      const menu = button.closest("details");
+      const query = new URLSearchParams({format: button.dataset.export});
+      if (menu.dataset.exportPart) query.set("part", menu.dataset.exportPart);
       const link = elem("a");
-      link.href = pathFor() + "/export?format=" + button.dataset.export;
+      link.href = pathFor() + "/export?" + query;
       link.download = "";
       link.click();
-      $("export-menu").open = false;
-      $("export-menu").querySelector("summary").focus();
+      menu.open = false;
+      menu.querySelector("summary").focus();
     };
   }
   $("download-audio").onclick = () => {

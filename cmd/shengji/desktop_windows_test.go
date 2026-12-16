@@ -16,7 +16,8 @@ func TestUpdatePage(t *testing.T) {
 		address string
 		allowed bool
 	}{
-		{origin + "/?windows-accent=%23123456", true},
+		{origin + "/", true},
+		{origin + "/?view=workspace", true},
 		{origin + "/api/about", false},
 		{"http://127.0.0.1:9012/", false},
 		{"http://user@127.0.0.1:9011/", false},
@@ -51,15 +52,18 @@ func TestDesktopWindowFitsWorkArea(t *testing.T) {
 		width, height         int
 		minWidth, minHeight   int
 	}{
-		{"large", 1920, 1040, 920, 640, 360, 320},
-		{"scaled full HD", 1280, 664, 920, 640, 360, 320},
-		{"scaled laptop", 683, 470, 641, 446, 360, 320},
-		{"narrow work area", 600, 900, 576, 400, 360, 320},
+		{"large", 1920, 1040, 1120, 760, 360, 320},
+		{"scaled full HD", 1280, 664, 1120, 640, 360, 320},
+		{"scaled laptop", 683, 470, 659, 446, 360, 320},
+		{"narrow work area", 600, 900, 576, 760, 360, 320},
 		{"below minimum", 340, 300, 316, 276, 316, 276},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			screen := &application.Screen{WorkArea: application.Rect{Width: tc.workWidth, Height: tc.workHeight}}
 			options := desktopWindowOptions("http://127.0.0.1:9011", screen)
+			if options.Windows.Theme != application.Light {
+				t.Fatal("the window must start in light mode regardless of the Windows theme")
+			}
 			if options.Screen != screen || options.Width != tc.width || options.Height != tc.height ||
 				options.MinWidth != tc.minWidth || options.MinHeight != tc.minHeight {
 				t.Fatalf("got %dx%d, minimum %dx%d, screen %p", options.Width, options.Height, options.MinWidth, options.MinHeight, options.Screen)

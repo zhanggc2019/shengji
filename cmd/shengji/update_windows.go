@@ -18,7 +18,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/zhanggc2019/shengji/internal/update"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -65,21 +64,6 @@ func registeredInstallDir() string {
 func updatePage(source, origin string) bool {
 	page, err := url.Parse(source)
 	return err == nil && page.User == nil && page.Scheme+"://"+page.Host == origin && (page.Path == "/" || page.Path == "")
-}
-
-// handleUpdateMessage accepts updater commands from the app's WebView, never from the shared HTTP service.
-func (session *desktopSession) handleUpdateMessage(window application.Window, message string, source *application.OriginInfo) {
-	if window != session.window.Load() || source == nil || !updatePage(source.Origin, session.origin) || !updatePage(source.TopOrigin, session.origin) {
-		return
-	}
-	switch message {
-	case "shengji:update:status":
-		session.publishUpdate()
-	case "shengji:update:download":
-		session.downloadUpdate()
-	case "shengji:update:install":
-		session.installUpdate()
-	}
 }
 
 // publishUpdate sends a snapshot to the active workspace after navigation or a state change.

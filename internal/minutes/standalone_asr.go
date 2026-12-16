@@ -12,7 +12,7 @@ import (
 )
 
 // MaxTranscriptionBytes is the audio input limit for an agent request.
-const MaxTranscriptionBytes = maxAudioBytes
+const MaxTranscriptionBytes = 500 << 20
 
 var (
 	ErrASRAudioTooLarge = errors.New("音频文件超过 500 MiB")

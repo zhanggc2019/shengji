@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f9f9f9">
+  <meta name="theme-color" content="#ffffff">
   <title>声记</title>
   <script src="/theme.js"></script>
   <link rel="icon" href="/favicon.ico">
@@ -11,19 +11,29 @@
   <script src="/app.js" defer></script>
 </head>
 <body>
+  <svg class="icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+    <symbol id="icon-import" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+    <symbol id="icon-export" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+    <symbol id="icon-wave" viewBox="0 0 24 24"><path d="M2 10v4m5-8v12m5-15v18m5-14v10m5-7v4"/></symbol>
+    <symbol id="icon-spark" viewBox="0 0 24 24"><path d="M10 4c1 6 2 8 8 9-6 1-7 3-8 9-1-6-2-8-8-9 6-1 7-3 8-9Zm9-2v6m-3-3h6"/></symbol>
+    <symbol id="icon-note" viewBox="0 0 24 24"><path d="M14 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10Zm0 0v-4a2 2 0 0 1 2-2h4M8 8h8m-8 4h5"/></symbol>
+    <symbol id="icon-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+    <symbol id="icon-settings" viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></symbol>
+  </svg>
   <div class="workspace">
-    <aside class="library" aria-label="会议库">
+    <aside class="library" id="library" aria-label="会议库">
       <div class="library-header">
         <div class="brand">
-          <div class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <img class="brand-mark" src="/brand.svg" alt="">
           <strong>声记</strong>
         </div>
         <button type="button" id="library-toggle" aria-expanded="false" aria-controls="library-content">会议库<span class="chevron" aria-hidden="true"></span></button>
       </div>
       <div class="library-content" id="library-content">
         <div class="library-actions" id="library-actions" hidden>
-          <button id="new-button" class="create">新建记录</button>
-          <button id="import-button" class="quiet">导入音视频</button>
+          <button id="new-button" class="primary"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>新建记录</button>
+          <button id="import-button"><svg class="icon" aria-hidden="true"><use href="#icon-import"/></svg>导入音视频</button>
         </div>
         <label class="search-label" for="search">会议库</label>
         <div class="search-wrap"><input id="search" type="search" placeholder="搜索会议或转录" disabled></div>
@@ -32,25 +42,49 @@
         <button id="more-button" class="quiet" hidden>加载更多</button>
         <div class="rail-end">
           <p id="active-asr" class="field-hint"></p>
-          <button id="settings-button" class="quiet">模型设置</button>
+          <button id="settings-button" class="quiet"><svg class="icon" aria-hidden="true"><use href="#icon-settings"/></svg>模型设置</button>
         </div>
       </div>
     </aside>
     <header class="topbar">
-      <div class="location">会议工作台</div>
+      <div class="location">
+        <button id="sidebar-toggle" class="icon-button" aria-controls="library" aria-expanded="true" title="收起会议库" aria-label="收起会议库">
+          <svg class="icon" aria-hidden="true"><use href="#icon-panel"/></svg>
+        </button>
+        会议工作台
+      </div>
       <div class="topbar-actions">
         <span class="visually-hidden" id="recording-announcement" role="status"></span>
         <button id="recording-badge" type="button" title="查看录音会议" hidden>
           <span id="recording-label"></span><span class="clock" id="recording-clock" aria-hidden="true"></span>
         </button>
         <span id="connection"><span class="connection-dot"></span><span class="connection-label">正在连接</span></span>
-        <button type="button" id="theme-toggle" aria-label="切换到深色主题" aria-pressed="false"><span class="theme-symbol" aria-hidden="true"></span><span class="theme-text" aria-hidden="true">深色</span></button>
+        <details id="display-menu" class="meeting-menu">
+          <summary class="icon-button" title="显示设置" aria-label="显示设置"><span aria-hidden="true">Aa</span></summary>
+          <div class="meeting-menu-panel">
+            <fieldset>
+              <legend>正文字号</legend>
+              <div class="reading-sizes">
+                <label><input type="radio" name="reading-size" value="14">小</label>
+                <label><input type="radio" name="reading-size" value="16" checked>标准</label>
+                <label><input type="radio" name="reading-size" value="18">大</label>
+                <label><input type="radio" name="reading-size" value="20">特大</label>
+              </div>
+            </fieldset>
+          </div>
+        </details>
+        <button type="button" class="icon-button" id="theme-toggle" aria-label="切换到深色主题" aria-pressed="false">
+          <svg class="icon moon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20.7 14.1A9 9 0 0 1 9.9 3.3a9 9 0 1 0 10.8 10.8Z"/></svg>
+          <svg class="icon sun" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></svg>
+        </button>
         <div id="update-notice" hidden>
           <span class="visually-hidden" id="update-announcement" role="status"></span>
           <button type="button" id="view-update" aria-label="查看更新" title="查看更新"><span aria-hidden="true" class="update-arrow">↑</span><span class="update-label">更新</span></button>
         </div>
         <details id="help-menu" class="meeting-menu">
-          <summary>帮助<span class="chevron" aria-hidden="true"></span></summary>
+          <summary class="icon-button" title="帮助" aria-label="帮助">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.4 9a2.7 2.7 0 1 1 4.2 2.4c-1 .7-1.6 1-1.6 2.2m0 3h.01"/></svg>
+          </summary>
           <div class="meeting-menu-panel">
             <button type="button" id="help-button">使用帮助</button>
             <button type="button" id="about-button">关于与更新</button>
@@ -65,12 +99,12 @@
         <p id="library-loading" role="status">正在加载会议库…</p>
         <section id="empty" aria-labelledby="empty-title" hidden>
           <div class="empty-intro">
-            <div class="empty-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="empty-mark" aria-hidden="true"><img src="/brand.svg" alt=""></div>
             <h1 id="empty-title">暂无会议</h1>
             <p>录一场新的会议，或导入已有音视频开始转录。</p>
             <div class="compact empty-actions" role="group" aria-label="记录下一场会议">
-              <button id="empty-new" class="primary">新建记录</button>
-              <button id="empty-import" class="quiet">导入音视频</button>
+              <button id="empty-new" class="primary"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>新建记录</button>
+              <button id="empty-import"><svg class="icon" aria-hidden="true"><use href="#icon-import"/></svg>导入音视频</button>
             </div>
           </div>
         </section>
@@ -79,7 +113,7 @@
             <div><h1 id="title" tabindex="-1"></h1><p id="date"></p></div>
             <div class="compact meeting-actions">
               <details id="export-menu" class="meeting-menu" hidden>
-                <summary>导出<span class="chevron" aria-hidden="true"></span></summary>
+                <summary><svg class="icon" aria-hidden="true"><use href="#icon-export"/></svg>导出<span class="chevron" aria-hidden="true"></span></summary>
                 <div class="meeting-menu-panel" aria-label="导出格式">
                   <a id="download-audio" class="button" hidden>下载音频</a>
                   <button type="button" data-export="md">Markdown</button>
@@ -88,7 +122,9 @@
                 </div>
               </details>
               <details id="meeting-menu" class="meeting-menu">
-                <summary>更多操作<span class="chevron" aria-hidden="true"></span></summary>
+                <summary class="icon-button" aria-label="更多操作" title="更多操作">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="4" d="M5 12h.01M12 12h.01M19 12h.01"/></svg>
+                </summary>
                 <div class="meeting-menu-panel">
                   <button id="edit-title">重命名会议</button>
                   <button id="delete-button" class="danger">删除会议</button>
@@ -123,26 +159,53 @@
               </div>
               <audio id="audio-player" aria-label="回听会议录音" controls preload="metadata" hidden></audio>
             </section>
-            <div class="tabs" role="tablist" aria-label="会议内容">
-              <button id="transcript-tab" role="tab" aria-selected="true" aria-controls="transcript-panel">转录</button>
-              <button id="summary-tab" role="tab" aria-selected="false" aria-controls="summary-panel" tabindex="-1">AI 纪要</button>
-              <button id="notes-tab" role="tab" aria-selected="false" aria-controls="notes-panel" tabindex="-1">笔记</button>
+            <div class="content-toolbar">
+              <div class="tabs" role="tablist" aria-label="会议内容">
+                <button id="transcript-tab" role="tab" aria-selected="true" aria-controls="transcript-panel"><svg class="icon" aria-hidden="true"><use href="#icon-wave"/></svg>转录</button>
+                <button id="summary-tab" role="tab" aria-selected="false" aria-controls="summary-panel" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#icon-spark"/></svg>AI 纪要</button>
+                <button id="notes-tab" role="tab" aria-selected="false" aria-controls="notes-panel" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#icon-note"/></svg>笔记</button>
+              </div>
+              <div class="compact panel-actions" id="transcript-actions">
+                <select id="language" aria-label="转录语言"><option value="auto">自动识别</option><option value="zh">中文</option><option value="en">英语</option><option value="ja">日语</option></select>
+                <button id="transcribe-button" class="primary">生成转录</button>
+                <button id="transcribe-settings" class="primary" hidden aria-describedby="transcribe-setup-hint">配置转录模型</button>
+                <details id="transcript-export" class="meeting-menu" data-export-part="transcript" hidden>
+                  <summary>导出转录<span class="chevron" aria-hidden="true"></span></summary>
+                  <div class="meeting-menu-panel">
+                    <button type="button" data-export="md">Markdown</button>
+                    <button type="button" data-export="html">HTML</button>
+                    <button type="button" data-export="docx">Word (.docx)</button>
+                  </div>
+                </details>
+              </div>
+              <div class="compact panel-actions" id="summary-actions" hidden>
+                <button id="summary-button" class="primary">生成纪要</button>
+                <details id="summary-export" class="meeting-menu" data-export-part="summary" hidden>
+                  <summary>导出纪要<span class="chevron" aria-hidden="true"></span></summary>
+                  <div class="meeting-menu-panel">
+                    <button type="button" data-export="md">Markdown</button>
+                    <button type="button" data-export="html">HTML</button>
+                    <button type="button" data-export="docx">Word (.docx)</button>
+                  </div>
+                </details>
+              </div>
+              <div class="compact panel-actions" id="notes-actions" hidden>
+                <button id="save-notes" class="primary">保存笔记</button>
+              </div>
             </div>
           </div>
           <div class="document">
             <section id="transcript-panel" class="panel" role="tabpanel" aria-labelledby="transcript-tab" tabindex="0">
-              <div class="panel-head">
-                <div class="panel-title">
-                  <h2>转录文本</h2>
-                  <p id="transcribe-status" role="status"></p>
-                </div>
-                <div class="compact">
-                  <select id="language" aria-label="转录语言"><option value="auto">自动识别</option><option value="zh">中文</option><option value="en">英语</option><option value="ja">日语</option></select>
-                  <button id="transcribe-button" class="primary">生成转录</button>
-                  <button id="transcribe-settings" class="primary" hidden aria-describedby="transcribe-setup-hint">配置转录模型</button>
-                </div>
+              <div class="transcript-info">
+                <p id="transcribe-status" role="status"></p>
+                <p id="transcribe-speaker-hint" class="field-hint" hidden></p>
+                <details id="transcription-history" class="transcription-history field-hint" hidden>
+                  <summary>转录详情</summary>
+                  <p id="transcription-source" class="field-hint"></p>
+                  <p id="transcription-metrics" class="field-hint"></p>
+                  <ul id="transcription-runs" hidden></ul>
+                </details>
               </div>
-              <p id="transcribe-speaker-hint" class="field-hint" hidden></p>
               <div id="transcription-task" class="transcription-task" hidden>
                 <div class="transcription-task-head">
                   <strong id="transcription-task-title" role="status"></strong>
@@ -153,21 +216,14 @@
                 <p class="field-hint">可以切换到其他会议，转录会在后台继续。</p>
               </div>
               <p id="transcribe-setup-hint" class="field-hint" hidden>请先在模型设置下载本机转录模型。</p>
-              <details id="transcription-history" class="transcription-history field-hint" hidden>
-                <summary>转录详情</summary>
-                <p id="transcription-source" class="field-hint"></p>
-                <p id="transcription-metrics" class="field-hint"></p>
-                <ul id="transcription-runs" hidden></ul>
-              </details>
               <div id="transcript"></div>
             </section>
             <section id="summary-panel" class="panel" role="tabpanel" aria-labelledby="summary-tab" tabindex="0" hidden>
-              <div class="panel-head"><h2>AI 纪要</h2><button id="summary-button" class="primary">生成纪要</button></div>
               <p id="summary-status" role="status"></p>
               <div id="summary"></div>
             </section>
             <section id="notes-panel" class="panel" role="tabpanel" aria-labelledby="notes-tab" tabindex="0" hidden>
-              <div class="panel-head"><label for="notes">会议笔记</label><button id="save-notes" class="primary">保存笔记</button></div>
+              <label class="visually-hidden" for="notes">会议笔记</label>
               <textarea id="notes" rows="8" placeholder="记录补充信息"></textarea>
             </section>
           </div>
@@ -202,7 +258,7 @@
   </dialog>
   <dialog id="about-dialog" aria-labelledby="about-heading">
     <header class="about-header">
-      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <img class="brand-mark" src="/brand.svg" alt="">
       <div><h2 id="about-heading">关于声记</h2><p class="field-hint">会议录音与转录</p></div>
     </header>
     <section class="update-panel" aria-labelledby="update-heading">
@@ -236,7 +292,7 @@
       <select id="import-mode"><option value="meeting">会议</option><option value="transcript">纯转录</option></select>
       <label for="import-file">音频或视频文件</label>
       <input id="import-file" type="file" accept=".wav,.mp3,.m4a,.ogg,.opus,.flac,.webm,.mp4,.mov,.m4v,.mkv,.avi" aria-describedby="import-hint" multiple required autofocus>
-      <p id="import-hint" class="field-hint">一次最多 20 个。单个音频最大 500 MiB，视频最大 2 GiB，会提取音轨。</p>
+      <p id="import-hint" class="field-hint">一次最多 20 个。单个音频最大 2 GiB，视频最大 4 GiB，会提取音轨。</p>
       <details id="ffmpeg-guide" class="setup-guide">
         <summary>FFmpeg 安装指引</summary>
         <p>请在运行声记服务的电脑上完成以下操作。</p>

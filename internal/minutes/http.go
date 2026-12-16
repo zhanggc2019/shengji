@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"mime"
@@ -20,8 +19,6 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
-
-const maxAudioBytes = 500 << 20
 
 // respond sends a JSON response so both entry points share identical error and data formats.
 func respond(w http.ResponseWriter, status int, data any) {
@@ -432,60 +429,6 @@ func (a *App) audio(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": m.Title + filepath.Ext(m.audio)}))
 	}
 	http.ServeContent(w, r, m.audio, info.ModTime(), f)
-}
-
-// export formats the saved record as text, Markdown, or JSON.
-func (a *App) export(w http.ResponseWriter, r *http.Request) {
-	m, ok := a.lookup(w, r)
-	if !ok {
-		return
-	}
-	format := r.URL.Query().Get("format")
-	if format == "" {
-		format = "md"
-	}
-	if format != "txt" && format != "md" && format != "json" {
-		fail(w, 400, "不支持该导出格式")
-		return
-	}
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": m.Title + "." + format}))
-	if format == "json" {
-		respond(w, 200, m)
-		return
-	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	if format == "md" {
-		fmt.Fprintf(w, "# %s\n\n## 转录\n\n", m.Title)
-	} else {
-		fmt.Fprintf(w, "%s\n\n转录\n\n", m.Title)
-	}
-	if len(m.Segments) != 0 {
-		model := "未记录"
-		if m.TranscriptionSource != nil {
-			model = m.TranscriptionSource.Label
-		}
-		fmt.Fprintf(w, "转录模型：%s\n", model)
-		if duration := m.Duration; duration > 0 {
-			fmt.Fprintf(w, "音频时长：%.3f 秒\n", duration)
-		}
-		if metrics := m.TranscriptionMetrics; metrics != nil {
-			fmt.Fprintf(w, "转录耗时：%.3f 秒\n", float64(metrics.ElapsedMS)/1000)
-		}
-		fmt.Fprintln(w)
-	}
-	for _, segment := range m.Segments {
-		if segment.Speaker != "" && m.Mode != modeTranscript {
-			fmt.Fprintf(w, "[%0.2fs] %s: %s\n", segment.Start, segment.Speaker, segment.Text)
-		} else {
-			fmt.Fprintf(w, "[%0.2fs] %s\n", segment.Start, segment.Text)
-		}
-	}
-	if m.Notes != "" {
-		fmt.Fprintf(w, "\n笔记\n%s\n", m.Notes)
-	}
-	if m.Summary != "" {
-		fmt.Fprintf(w, "\n摘要\n%s\n", m.Summary)
-	}
 }
 
 // serveASRProfiles provides vendor presets without exposing any authentication.

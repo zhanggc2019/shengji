@@ -109,7 +109,7 @@ func TestImportRejectsOversizedRequest(t *testing.T) {
 	req.ContentLength = maxImportRequestBytes + 1
 	res := httptest.NewRecorder()
 	app.Handler(nil, false).ServeHTTP(res, req)
-	if res.Code != http.StatusRequestEntityTooLarge || !bytes.Contains(res.Body.Bytes(), []byte("2 GiB")) {
+	if res.Code != http.StatusRequestEntityTooLarge || !bytes.Contains(res.Body.Bytes(), []byte("4 GiB")) {
 		t.Fatalf("oversized request returned %d: %s", res.Code, res.Body)
 	}
 }

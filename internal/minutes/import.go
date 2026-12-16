@@ -13,11 +13,12 @@ import (
 )
 
 var errMediaUnavailable = errors.New("提取视频音轨需要 FFmpeg。请按「FFmpeg 安装指引」检查配置，再点击「重新检测」。")
-var errDecodedTooLarge = errors.New("提取出的音频超过 500 MiB。请把视频分段后重新导入。")
+var errDecodedTooLarge = errors.New("提取出的音频超过 2 GiB。请把视频分段后重新导入。")
 
-const maxVideoImportBytes int64 = 2 << 30
+const maxAudioImportBytes int64 = 2 << 30
+const maxVideoImportBytes int64 = 4 << 30
 const maxImportRequestBytes = maxVideoImportBytes + (1 << 20)
-const importRequestSizeError = "上传请求过大。单个视频最大 2 GiB，单个音频最大 500 MiB，请拆分文件后分别导入。"
+const importRequestSizeError = "上传请求过大。单个视频最大 4 GiB，单个音频最大 2 GiB，请拆分文件后分别导入。"
 const importReadError = "上传过程中未能读完文件。请确认原文件可正常打开，重新选择后再试。"
 const importWriteError = "无法将音频或视频写入会议库。请检查会议库所在磁盘的可用空间和写入权限。"
 
@@ -144,9 +145,9 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 				fail(w, 415, "无法识别此文件的音视频格式。请确认文件能正常播放，或从录制软件重新导出后再导入。")
 				return
 			}
-			limit, sizeError := int64(maxAudioBytes), "音频文件超过 500 MiB。请拆分音频后重新导入。"
+			limit, sizeError := maxAudioImportBytes, "音频文件超过 2 GiB。请拆分音频后重新导入。"
 			if videoDemuxer(ext) != "" {
-				limit, sizeError = maxVideoImportBytes, "视频文件超过 2 GiB。请剪短视频后重新导入。"
+				limit, sizeError = maxVideoImportBytes, "视频文件超过 4 GiB。请剪短视频后重新导入。"
 			}
 			saved = filepath.Join(a.dir, "audio", id+ext)
 			f, err := os.OpenFile(saved, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)

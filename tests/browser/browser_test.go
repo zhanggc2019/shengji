@@ -92,10 +92,13 @@ func TestBrowserSmoke(t *testing.T) {
 		}
 		peer = contexts[0].Pages()[0]
 		must(t, expect(peer.Locator(".brand")).ToBeVisible())
-		must(t, expect(peer.Locator("html")).ToHaveAttribute("data-platform", "windows"))
 		_, err = peer.WaitForFunction("() => appUpdate.native?.phase === 'idle'", nil)
 		must(t, err)
-		checkPageCondition(t, peer, `document.documentElement.dataset.theme === (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')`)
+		checkPalette(t, peer, "light")
+		must(t, peer.Locator("#theme-toggle").Click())
+		checkPalette(t, peer, "dark")
+		must(t, peer.Locator("#theme-toggle").Click())
+		checkPalette(t, peer, "light")
 	} else {
 		peer, err = edge.NewPage()
 		must(t, err)
@@ -109,6 +112,7 @@ func TestBrowserSmoke(t *testing.T) {
 	})
 
 	checkThemes(t, page, url)
+	checkSettingsDuringRefresh(t, page)
 	checkSharedWorkspace(t, page, peer, url, provider.URL, audio)
 	checkMeetingReflow(t, peer)
 	checkPinnedPlayback(t, page)

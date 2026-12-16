@@ -32,18 +32,20 @@ func checkBatchImport(t *testing.T, page pw.Page, audio pw.InputFile, video []by
 	// Override file metadata so the UI can reject large files before sending any data.
 	_, err := picker.Evaluate(`input => {
 		const selection = new DataTransfer();
-		for (const [name, limit] of [["超限.wav", 500 * 1024 ** 2], ["超限.mp4", 2 * 1024 ** 3]]) {
+		for (const [name, size] of [["音频上限.wav", 2 * 1024 ** 3], ["视频上限.mp4", 4 * 1024 ** 3],
+			["超限.wav", 2 * 1024 ** 3 + 1], ["超限.mp4", 4 * 1024 ** 3 + 1]]) {
 			const file = new File([], name);
-			Object.defineProperty(file, "size", {value: limit + 1});
+			Object.defineProperty(file, "size", {value: size});
 			selection.items.add(file);
 		}
 		input.files = selection.files;
 		input.dispatchEvent(new Event("change", {bubbles: true}));
 	}`, nil)
 	must(t, err)
-	must(t, expect(dialog.Locator("#import-files")).ToContainText("524,288,001 字节，超过 500 MiB 上限。请拆分音频后重新导入。"))
-	must(t, expect(dialog.Locator("#import-files")).ToContainText("2,147,483,649 字节，超过 2 GiB 上限。请剪短视频后重新导入。"))
-	must(t, expect(submit).ToBeDisabled())
+	must(t, expect(dialog.Locator("#import-files")).ToContainText("2,147,483,649 字节，超过 2 GiB 上限。请拆分音频后重新导入。"))
+	must(t, expect(dialog.Locator("#import-files")).ToContainText("4,294,967,297 字节，超过 4 GiB 上限。请剪短视频后重新导入。"))
+	must(t, expect(dialog.Locator("#import-files .import-failure")).ToHaveCount(2))
+	must(t, expect(dialog.Locator("#import-submit")).ToBeEnabled())
 
 	batch := []pw.InputFile{
 		{Name: "批量音频.wav", MimeType: audio.MimeType, Buffer: audio.Buffer},
@@ -246,6 +248,7 @@ func checkModelChoices(t *testing.T, page pw.Page) {
 	must(t, role(dialog, "button", "保存", true).Click())
 	must(t, expect(dialog).ToBeHidden())
 	must(t, expect(page.Locator("#notice")).ToContainText("模型设置已保存"))
+	must(t, expect(page.Locator("#active-asr")).ToContainText("离线 · Qwen3-ASR 0.6B"))
 	must(t, expect(page.Locator("#transcribe-speaker-hint")).ToBeHidden())
 	openSettings(t, page)
 	must(t, expect(model).ToHaveValue("qwen3-asr"))

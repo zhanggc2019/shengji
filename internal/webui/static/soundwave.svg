@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 140" fill="none">
+  <defs>
+    <linearGradient id="fade" x1="0" x2="1">
+      <stop stop-color="#a196ff" stop-opacity="0"/>
+      <stop offset=".26" stop-color="#9076fb" stop-opacity=".55"/>
+      <stop offset=".72" stop-color="#8355ee"/>
+      <stop offset="1" stop-color="#b39afa" stop-opacity=".6"/>
+    </linearGradient>
+    <g id="echo" stroke="url(#fade)" stroke-linecap="round" stroke-width="1.4">
+      <path d="M0 70C58 70 83 28 121 70S176 147 208 70Q228 24 270 70"/>
+      <path d="M0 70C58 70 83 33 121 70S176 134 208 70Q228 30 270 70"/>
+      <path d="M0 70C58 70 83 38 121 70S176 121 208 70Q228 36 270 70"/>
+      <path d="M0 70C58 70 83 43 121 70S176 108 208 70Q228 42 270 70"/>
+      <path d="M0 70C58 70 83 48 121 70S176 95 208 70Q228 48 270 70"/>
+      <path d="M0 70C58 70 83 53 121 70S176 82 208 70Q228 54 270 70"/>
+      <path d="M0 70C58 70 83 58 121 70S176 69 208 70Q228 60 270 70"/>
+      <path d="M0 70C58 70 83 63 121 70S176 56 208 70Q228 66 270 70"/>
+      <path d="M0 70C58 70 83 68 121 70S176 43 208 70Q228 72 270 70"/>
+      <path d="M0 70C58 70 83 73 121 70S176 30 208 70Q228 78 270 70"/>
+      <path d="M0 70C58 70 83 78 121 70S176 17 208 70Q228 84 270 70"/>
+      <path d="M0 70C58 70 83 83 121 70S176 4 208 70Q228 90 270 70"/>
+      <path d="M0 70C58 70 83 88 121 70S176 -9 208 70Q228 96 270 70"/>
+    </g>
+  </defs>
+  <use href="#echo"/>
+  <use href="#echo" transform="rotate(180 280 70)"/>
+</svg>

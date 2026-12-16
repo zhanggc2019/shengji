@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"net/url"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -16,10 +15,8 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/zhanggc2019/shengji/internal/buildinfo"
-	"golang.org/x/sys/windows/registry"
+	"golang.org/x/sys/windows"
 )
-
-const wmDWMColorizationColorChanged = 0x0320
 
 type desktopSession struct {
 	app     *application.App
@@ -38,16 +35,10 @@ func newDesktopSession(dataDir string) (*desktopSession, error) {
 	session := &desktopSession{}
 	session.app = application.New(application.Options{
 		Name: "声记", Description: "本地会议录音与纪要",
-		RawMessageHandler: session.handleUpdateMessage,
+		RawMessageHandler: session.handleDesktopMessage,
 		Windows: application.WindowsOptions{
 			WebviewUserDataPath:   filepath.Join(root, "webview"),
 			AdditionalBrowserArgs: webviewTestArguments(),
-			WndProcInterceptor: func(_ uintptr, message uint32, _, _ uintptr) (uintptr, bool) {
-				if message == wmDWMColorizationColorChanged {
-					go session.updateAccent()
-				}
-				return 0, false
-			},
 		},
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: fmt.Sprintf("net.oddmeta.shengji.%x", key[:16]),
@@ -59,53 +50,71 @@ func newDesktopSession(dataDir string) (*desktopSession, error) {
 	return session, nil
 }
 
+// desktopWindowOptions fits the reading workspace to each available screen dimension.
 func desktopWindowOptions(url string, screen *application.Screen) application.WebviewWindowOptions {
-	const defaultWidth, defaultHeight = 920, 640
+	const defaultWidth, defaultHeight = 1120, 760
 	options := application.WebviewWindowOptions{
 		Title: "声记", URL: url, Width: defaultWidth, Height: defaultHeight, MinWidth: 360, MinHeight: 320,
+		Windows: application.WindowsWindow{Theme: application.Light},
 	}
 	if screen != nil && screen.WorkArea.Width > 0 && screen.WorkArea.Height > 0 {
 		const screenMargin = 12
 		options.Screen = screen
 		options.Width = min(options.Width, max(1, screen.WorkArea.Width-2*screenMargin))
 		options.Height = min(options.Height, max(1, screen.WorkArea.Height-2*screenMargin))
-		if options.Width*defaultHeight < options.Height*defaultWidth {
-			heightForWidth := max(options.MinHeight, options.Width*defaultHeight/defaultWidth)
-			options.Height = min(options.Height, heightForWidth)
-		} else {
-			widthForHeight := max(options.MinWidth, options.Height*defaultWidth/defaultHeight)
-			options.Width = min(options.Width, widthForHeight)
-		}
 		options.MinWidth = min(options.MinWidth, options.Width)
 		options.MinHeight = min(options.MinHeight, options.Height)
 	}
 	return options
 }
 
+// handleDesktopMessage accepts native commands only from this session's workspace.
+func (session *desktopSession) handleDesktopMessage(window application.Window, message string, source *application.OriginInfo) {
+	if window != session.window.Load() || source == nil || !updatePage(source.Origin, session.origin) || !updatePage(source.TopOrigin, session.origin) {
+		return
+	}
+	switch message {
+	case "shengji:theme:light", "shengji:theme:dark", "shengji:theme:contrast":
+		setWindowTheme(windows.HWND(uintptr(window.NativeWindow())), strings.TrimPrefix(message, "shengji:theme:"))
+	case "shengji:update:status":
+		session.publishUpdate()
+	case "shengji:update:download":
+		session.downloadUpdate()
+	case "shengji:update:install":
+		session.installUpdate()
+	}
+}
+
+// setWindowTheme matches the native frame to the workspace using Windows COLORREF values (BGR).
+func setWindowTheme(hwnd windows.HWND, theme string) {
+	if hwnd == 0 {
+		return
+	}
+	var dark, caption, text, border uint32 = 0, 0xffffff, 0x301f20, 0xeee5e5
+	switch theme {
+	case "dark":
+		dark, caption, text, border = 1, 0x242020, 0xfcf3f4, 0x473c3c
+	case "contrast":
+		// Let Windows honor accessibility colors in forced-colors mode.
+		const systemDefault = 0xffffffff
+		caption, text, border = systemDefault, systemDefault, systemDefault
+	}
+	// Older Windows builds may support dark captions but not custom frame colors.
+	for _, option := range []struct{ attribute, value uint32 }{
+		{windows.DWMWA_USE_IMMERSIVE_DARK_MODE, dark},
+		{windows.DWMWA_CAPTION_COLOR, caption},
+		{windows.DWMWA_TEXT_COLOR, text},
+		{windows.DWMWA_BORDER_COLOR, border},
+	} {
+		_ = windows.DwmSetWindowAttribute(hwnd, option.attribute, unsafe.Pointer(&option.value), uint32(unsafe.Sizeof(option.value)))
+	}
+}
+
+// showWindow brings the existing workspace to the front.
 func (session *desktopSession) showWindow() {
 	if window := session.window.Load(); window != nil {
 		window.Show()
 		window.Focus()
-	}
-}
-
-func windowsAccent() string {
-	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\DWM`, registry.QUERY_VALUE)
-	if err != nil {
-		return ""
-	}
-	defer key.Close()
-	color, _, err := key.GetIntegerValue("AccentColor")
-	if err != nil {
-		return ""
-	}
-	// Windows stores the accent as an ABGR DWORD.
-	return fmt.Sprintf("#%02x%02x%02x", color&0xff, (color>>8)&0xff, (color>>16)&0xff)
-}
-
-func (session *desktopSession) updateAccent() {
-	if window := session.window.Load(); window != nil {
-		window.ExecJS(fmt.Sprintf(`if (location.origin === %q && typeof applyWindowsAccent === "function") applyWindowsAccent(%q);`, session.origin, windowsAccent()))
 	}
 }
 
@@ -115,13 +124,6 @@ func (session *desktopSession) run(ctx context.Context, address string, icon []b
 	if len(icon) > 0 {
 		app.SetIcon(icon)
 	}
-	desktopURL, err := url.Parse(address)
-	if err != nil {
-		return err
-	}
-	query := desktopURL.Query()
-	query.Set("windows-accent", windowsAccent())
-	desktopURL.RawQuery = query.Encode()
 	session.origin = address
 	updateCtx, cancelUpdates := context.WithCancel(ctx)
 	defer func() {
@@ -131,20 +133,17 @@ func (session *desktopSession) run(ctx context.Context, address string, icon []b
 	session.updater.ctx = updateCtx
 	session.updater.directory = registeredInstallDir()
 	session.updater.view = updateView{CanInstall: session.updater.directory != "", Phase: "idle"}
-	app.Event.OnApplicationEvent(events.Windows.SystemThemeChanged, func(*application.ApplicationEvent) { session.updateAccent() })
 	// Wails populates the DPI-adjusted screen work areas before this event.
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
-		window := app.Window.NewWithOptions(desktopWindowOptions(desktopURL.String(), app.Screen.GetPrimary()))
+		window := app.Window.NewWithOptions(desktopWindowOptions(address, app.Screen.GetPrimary()))
 		window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 			e.Cancel()
 			window.Hide()
 		})
 		session.window.Store(window)
 		window.OnWindowEvent(events.Windows.WebViewNavigationCompleted, func(*application.WindowEvent) {
-			session.updateAccent()
 			session.publishUpdate()
 		})
-		window.OnWindowEvent(events.Common.WindowFocus, func(*application.WindowEvent) { session.updateAccent() })
 	})
 	tray := app.SystemTray.New()
 	if len(icon) > 0 {

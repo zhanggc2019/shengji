@@ -89,7 +89,7 @@ func extractVideoAudio(ctx context.Context, input, format string, output *os.Fil
 	if err = cmd.Start(); err != nil {
 		return 0, fmt.Errorf("%w: %w", errMediaUnavailable, err)
 	}
-	const limit = maxAudioBytes - 44
+	const limit = maxAudioImportBytes - 44
 	size, copyErr := io.Copy(output, io.LimitReader(pcm, limit+1))
 	if copyErr != nil || size > limit {
 		cancel()

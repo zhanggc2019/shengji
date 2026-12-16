@@ -39,7 +39,7 @@ func checkSharedWorkspace(t *testing.T, page, peer pw.Page, url, providerURL str
 		_, err := tab.Goto(target, pw.PageGotoOptions{WaitUntil: pw.WaitUntilStateDomcontentloaded})
 		must(t, err)
 		must(t, expect(tab.Locator("#connection")).ToContainText("已连接"))
-		must(t, expect(tab.Locator("#active-asr")).ToContainText("本机离线 · SenseVoice"))
+		must(t, expect(tab.Locator("#active-asr")).ToHaveText("离线 · SenseVoice （待下载）"))
 		must(t, expect(tab.Locator("#active-asr .asr-pending")).ToHaveCSS("white-space", "nowrap"))
 	}
 	root, dialog := page.Locator("body"), page.Locator("#import-dialog")
@@ -52,6 +52,7 @@ func checkSharedWorkspace(t *testing.T, page, peer pw.Page, url, providerURL str
 	must(t, role(peer.Locator("#meeting-list"), "button", fixtureMeeting).Click())
 	must(t, expect(peer.Locator("audio")).ToBeVisible())
 	must(t, expect(role(root, "button", "生成转录", true)).ToBeHidden())
+	must(t, expect(page.Locator("#transcript-export")).ToBeHidden())
 	speakerHint := page.Locator("#transcribe-speaker-hint")
 	must(t, expect(speakerHint).ToBeVisible())
 	must(t, expect(speakerHint).ToContainText("发言人需手动标注"))
@@ -90,6 +91,7 @@ func checkSharedWorkspace(t *testing.T, page, peer pw.Page, url, providerURL str
 	must(t, expect(root.GetByText("下周发布，李工负责", pw.LocatorGetByTextOptions{Exact: pw.Bool(true)})).ToBeVisible())
 
 	must(t, role(root, "tab", "AI 纪要", true).Click())
+	must(t, expect(page.Locator("#summary-export")).ToBeHidden())
 	must(t, role(root, "button", "生成纪要", true).Click())
 	checkSummaryMarkdown(t, page)
 	must(t, role(peer.Locator("body"), "tab", "AI 纪要", true).Click())
@@ -116,6 +118,7 @@ func checkSharedWorkspace(t *testing.T, page, peer pw.Page, url, providerURL str
 	if !strings.Contains(string(data), fixtureSummaryMarkdown) {
 		t.Fatal("download omitted the original summary Markdown")
 	}
+	checkSectionDownloads(t, page)
 	search := root.GetByRole("searchbox")
 	must(t, search.Fill("李工负责"))
 	must(t, expect(role(page.Locator("#meeting-list"), "button", fixtureMeeting)).ToBeVisible())
@@ -123,6 +126,31 @@ func checkSharedWorkspace(t *testing.T, page, peer pw.Page, url, providerURL str
 	must(t, expect(root.GetByText("没有匹配的会议")).ToBeVisible())
 	must(t, search.Clear())
 	must(t, expect(role(page.Locator("#meeting-list"), "button", fixtureMeeting)).ToBeVisible())
+}
+
+// checkSectionDownloads verifies the two independent menus and their attachment names.
+func checkSectionDownloads(t *testing.T, page pw.Page) {
+	t.Helper()
+	for _, section := range []struct{ tab, menu, filename string }{
+		{"AI 纪要", "#summary-export", "AI 纪要"},
+		{"转录", "#transcript-export", "转录原文"},
+	} {
+		must(t, role(page.Locator("body"), "tab", section.tab, true).Click())
+		menu := page.Locator(section.menu)
+		for _, format := range []struct{ label, extension string }{
+			{"Markdown", "md"}, {"HTML", "html"}, {"Word (.docx)", "docx"},
+		} {
+			must(t, menu.Locator("summary").Click())
+			button := role(menu, "button", format.label, true)
+			download, err := page.ExpectDownload(func() error { return button.Click() })
+			must(t, err)
+			want := fixtureMeeting + " - " + section.filename + "." + format.extension
+			if name := download.SuggestedFilename(); name != want {
+				t.Fatalf("section download name %q, want %q", name, want)
+			}
+			must(t, expect(button).ToBeHidden())
+		}
+	}
 }
 
 // checkSummaryMarkdown confirms the same saved summary renders with semantic lists, emphasis and tables.
@@ -379,26 +407,70 @@ func checkPageCondition(t *testing.T, page pw.Page, condition string) {
 	}
 }
 
-// checkThemes verifies the default, theme persistence, and uniqueness of the empty-state entries.
+// checkPalette checks rendered colors, including in the native WebView2 client.
+func checkPalette(t *testing.T, page pw.Page, theme string) {
+	t.Helper()
+	background, sidebar, accent := "rgb(255, 255, 255)", "rgb(246, 246, 251)", "rgb(101, 70, 206)"
+	if theme == "dark" {
+		background, sidebar, accent = "rgb(32, 32, 36)", "rgb(28, 28, 28)", "rgb(185, 170, 255)"
+	}
+	must(t, expect(page.Locator("html")).ToHaveAttribute("data-theme", theme))
+	must(t, expect(page.Locator("body")).ToHaveCSS("background-color", background))
+	must(t, expect(page.Locator(".library")).ToHaveCSS("background-color", sidebar))
+	must(t, expect(page.Locator("#empty-new")).ToHaveCSS("background-color", accent))
+}
+
+// checkThemes verifies platform independence, saved choices, and the empty-state entries.
 func checkThemes(t *testing.T, page pw.Page, url string) {
-	_, err := page.Goto(url, pw.PageGotoOptions{WaitUntil: pw.WaitUntilStateDomcontentloaded})
+	// The old desktop client included the system accent in the workspace URL.
+	_, err := page.Goto(url+"/?windows-accent=%230078d4", pw.PageGotoOptions{WaitUntil: pw.WaitUntilStateDomcontentloaded})
 	must(t, err)
 	title, err := page.Title()
 	must(t, err)
 	if title != "声记" {
 		t.Fatalf("unexpected page title: %s", title)
 	}
-	root, html := page.Locator("body"), page.Locator("html")
+	root := page.Locator("body")
 	must(t, expect(page.Locator(".brand")).ToHaveText("声记"))
-	must(t, expect(html).ToHaveAttribute("data-theme", "light"))
 	must(t, expect(role(root, "heading", "暂无会议", true)).ToBeVisible())
+	checkPalette(t, page, "light")
+	must(t, page.EmulateMedia(pw.PageEmulateMediaOptions{ColorScheme: pw.ColorSchemeLight}))
+	checkPalette(t, page, "light")
 	must(t, expect(role(root, "button", "新建记录", true)).ToHaveCount(1))
 	must(t, expect(role(root, "button", "导入音视频", true)).ToHaveCount(1))
+	must(t, page.Locator("#sidebar-toggle").Click())
+	must(t, expect(page.Locator(".library")).ToBeHidden())
+	must(t, page.Locator("#sidebar-toggle").Click())
+	must(t, expect(page.Locator(".library")).ToBeVisible())
+	must(t, expect(page.Locator("#notes")).ToHaveCSS("font-size", "16px"))
+	must(t, page.Locator("#display-menu summary").Click())
+	must(t, page.Locator(`input[name="reading-size"][value="20"]`).Check())
+	must(t, expect(page.Locator("#notes")).ToHaveCSS("font-size", "20px"))
 	must(t, role(root, "button", "切换到深色主题", true).Click())
-	must(t, expect(html).ToHaveAttribute("data-theme", "dark"))
-	_, err = page.Reload(pw.PageReloadOptions{WaitUntil: pw.WaitUntilStateDomcontentloaded})
+	checkPalette(t, page, "dark")
+	_, err = page.Goto(url+"/?windows-accent=%23ff3300", pw.PageGotoOptions{WaitUntil: pw.WaitUntilStateDomcontentloaded})
 	must(t, err)
-	must(t, expect(html).ToHaveAttribute("data-theme", "dark"))
+	checkPalette(t, page, "dark")
+	must(t, expect(page.Locator("#summary")).ToHaveCSS("font-size", "20px"))
+	must(t, page.Locator("#display-menu summary").Click())
+	must(t, page.Locator(`input[name="reading-size"][value="16"]`).Check())
+	must(t, page.EmulateMedia(pw.PageEmulateMediaOptions{ColorScheme: pw.ColorSchemeDark}))
 	must(t, role(root, "button", "切换到浅色主题", true).Click())
-	must(t, expect(html).ToHaveAttribute("data-theme", "light"))
+	checkPalette(t, page, "light")
+}
+
+// checkSettingsDuringRefresh puts a click in the same event loop tick as a background update.
+func checkSettingsDuringRefresh(t *testing.T, page pw.Page) {
+	t.Helper()
+	_, err := page.WaitForFunction("() => state.initialized && !state.busy && !state.refreshing", nil)
+	must(t, err)
+	checkPageCondition(t, page, `() => {
+		requestRefresh();
+		const button = document.querySelector("#settings-button");
+		button.click();
+		return !document.querySelector("#settings-dialog").open && !!state.refreshing && state.busy;
+	}`)
+	dialog := page.Locator("#settings-dialog")
+	must(t, expect(dialog).ToBeVisible())
+	must(t, role(dialog, "button", "取消", true).Click())
 }
