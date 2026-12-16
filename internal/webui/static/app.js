@@ -42,6 +42,7 @@ let modelStatusRequest = 0;
 const state = {
   id: "", meeting: null, list: [], query: "", page: 0, revision: -1, listVersion: 0,
   hasMeetings: false,
+  groups: [], group: "", total: 0,
   recording: {state: "idle"}, busy: false, rename: false, segment: -1, online: false,
   refreshing: null, refreshPending: false, transcriptionTasks: new Map(), transcriptionSnapshotAt: 0,
   lastLine: null, lastWord: null, asrProfiles: [], summaryProfiles: [], savedModelSettings: null,
@@ -71,7 +72,7 @@ function pathFor(id = state.id) {
 // notify shows errors inside the active dialog or at the top of the workspace.
 function notify(message, tone = "warning") {
   window.clearTimeout(noticeTimeout);
-  const dialog = document.querySelector("dialog[open]");
+  const dialog = document.querySelector("#confirm-dialog[open]") || document.querySelector("dialog[open]");
   const banner = $("notice");
   banner.textContent = dialog ? "" : message;
   banner.hidden = Boolean(dialog) || !message;
@@ -175,8 +176,10 @@ function rememberMeeting(id) {
 // renderList presents search results without overwriting the current selection.
 function renderList() {
   const list = $("meeting-list");
-  list.replaceChildren();
-  if (!state.list.length && state.query && state.hasMeetings) list.append(elem("p", "没有匹配的会议"));
+  if (skipLibraryRender(list, [state.id, state.query, state.group, state.list, state.groups])) return;
+  const rows = document.createDocumentFragment();
+  if (!state.list.length && state.query && state.hasMeetings) rows.append(elem("p", "没有匹配的会议"));
+  else if (!state.list.length && state.group) rows.append(elem("p", "此分组暂无记录，可从全部记录拖入。"));
   for (const meeting of state.list) {
     const button = elem("button", undefined, "meeting-item");
     button.dataset.meeting = meeting.id;
@@ -196,25 +199,30 @@ function renderList() {
         $("title").focus();
       }
     }));
-    list.append(button);
+    rows.append(libraryRow(button, meeting, false));
   }
+  replaceLibraryRows(list, rows);
 }
 
 // refreshList drops stale results if the user changed the search while a request was pending.
 async function refreshList(append = false) {
   const version = ++state.listVersion;
   const query = state.query;
+  const group = state.group;
   if (!append) state.page = 0;
-  const result = await api("/api/meetings?q=" + encodeURIComponent(query) + "&page=" + state.page);
+  const params = new URLSearchParams({q: query, page: state.page, group});
+  const [result, folders] = await Promise.all([api("/api/meetings?" + params), api("/api/groups")]);
   if (version !== state.listVersion) return;
-  if (!append) {
-    // A search with no matches can still belong to a populated library.
-    const library = query && !result.length && !state.id ? await api("/api/meetings") : result;
-    if (version !== state.listVersion) return;
-    state.hasMeetings = Boolean(library.length || (query && state.id));
+  state.groups = folders.groups;
+  state.total = folders.total;
+  state.hasMeetings = folders.total > 0;
+  if (group && (!state.groups.length || (group !== "ungrouped" && !state.groups.some(item => item.id === group)))) {
+    state.group = "";
+    return refreshList();
   }
   state.list = append ? state.list.concat(result) : result;
   $("more-button").hidden = result.length < 50;
+  renderGroups();
   renderList();
   renderLibraryState();
 }
@@ -337,6 +345,7 @@ function connect() {
 function setConnection(text) {
   const label = $("connection");
   label.querySelector(".connection-label").textContent = text;
+  label.querySelector(".connection-short").textContent = state.online ? "" : "重连中";
   label.title = text;
   label.classList.toggle("online", state.online);
 }
@@ -642,14 +651,40 @@ function appendTimedText(paragraph, segment) {
     if (offset < cursor) continue;
     paragraph.append(document.createTextNode(text.slice(cursor, offset)));
     const token = elem("button", text.slice(offset, offset + label.length), "token");
+    token.tabIndex = paragraph.firstElementChild ? -1 : 0;
     token.dataset.word = String(index);
     token.addEventListener("click", () => seek(word.start));
     paragraph.append(token);
     cursor = offset + label.length;
   }
   paragraph.append(document.createTextNode(text.slice(cursor)));
+  if (paragraph.firstElementChild) {
+    paragraph.addEventListener("keydown", navigateWords);
+    paragraph.addEventListener("focusin", rememberWord);
+  }
 }
 
+// rememberWord keeps one tab stop per segment, including when a word is chosen with the mouse.
+function rememberWord(event) {
+  const previous = event.currentTarget.querySelector('.token[tabindex="0"]');
+  if (previous !== event.target) {
+    if (previous) previous.tabIndex = -1;
+    event.target.tabIndex = 0;
+  }
+}
+
+// navigateWords moves focus without seeking until the user activates the focused button.
+function navigateWords(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const word = event.target;
+  const destinations = {
+    ArrowLeft: word.previousElementSibling, ArrowRight: word.nextElementSibling,
+    Home: event.currentTarget.firstElementChild, End: event.currentTarget.lastElementChild,
+  };
+  if (!Object.hasOwn(destinations, event.key)) return;
+  event.preventDefault();
+  destinations[event.key]?.focus();
+}
 
 // renderSegments builds time links and opens an editor without interpolating user text.
 function renderSegments(segments) {
@@ -679,9 +714,24 @@ function renderSegments(segments) {
   highlight();
 }
 
+// updateTableHint indicates hidden columns, without moving the table while it is scrolled.
+function updateTableHint(scroll) {
+  const hint = scroll.previousElementSibling;
+  const remaining = scroll.scrollWidth - scroll.clientWidth;
+  hint.hidden = remaining <= 1;
+  hint.style.visibility = remaining - scroll.scrollLeft <= 1 ? "hidden" : "visible";
+  scroll.tabIndex = hint.hidden ? -1 : 0;
+}
+
+// Observe both the viewport and the table because changing the reading size can resize just the columns.
+const summaryTables = new ResizeObserver(entries => {
+  for (const entry of entries) updateTableHint(entry.target.closest(".summary-table"));
+});
+
 // renderSummary displays the server-rendered Markdown and confines wide tables to their own scroll area.
 function renderSummary(html, markdown) {
   const node = $("summary");
+  summaryTables.disconnect();
   if (!html) {
     node.replaceChildren(markdown ? elem("p", markdown, "summary-plain") :
       elem("p", "生成转录后可整理会议概要、决策和行动项。", "empty-text"));
@@ -690,12 +740,18 @@ function renderSummary(html, markdown) {
   const template = elem("template");
   template.innerHTML = html;
   for (const table of template.content.querySelectorAll("table")) {
+    const wrapper = elem("div", undefined, "summary-table-block");
+    const hint = elem("p", "向右滚动查看更多列 →", "table-hint");
+    hint.hidden = true;
     const scroll = elem("div", undefined, "summary-table");
-    scroll.tabIndex = 0;
     scroll.setAttribute("role", "region");
     scroll.setAttribute("aria-label", "纪要表格");
-    table.replaceWith(scroll);
+    table.replaceWith(wrapper);
+    wrapper.append(hint, scroll);
     scroll.append(table);
+    scroll.addEventListener("scroll", () => updateTableHint(scroll));
+    summaryTables.observe(scroll);
+    summaryTables.observe(table);
   }
   node.replaceChildren(template.content);
 }
@@ -796,12 +852,27 @@ async function openSettings(focusModel = false) {
     const field = form.elements.namedItem(key);
     if (field) field.value = value;
   }
+  const legacy = !summaries.some(profile => profile.id === config.provider);
+  $("summary-legacy").hidden = !legacy;
+  if (legacy) {
+    $("provider").value = "ollama";
+    $("llm-url").value = "http://127.0.0.1:11434";
+    $("llm-model").value = "qwen3:8b";
+  }
   updateASRSettings(false);
   updateSummarySettings(false);
   $("credentials-notice").hidden = Boolean(config.credentials?.can_manage);
   $("settings-dialog").showModal();
-  if (focusModel && !$("asr-local-model").hidden) $("asr-local-model").focus();
+  focusSettingsSection(focusModel && !$("asr-local-model").hidden ? $("asr-local-model") : $("asr-provider"));
   notify("");
+}
+
+// focusSettingsSection keeps the section heading in view when navigating the single-column form.
+function focusSettingsSection(field) {
+  const content = field.closest(".settings-content");
+  const section = field.closest("fieldset");
+  content.scrollTop += section.getBoundingClientRect().top - content.getBoundingClientRect().top - 4;
+  field.focus();
 }
 
 // updateASRSettings switches between HTTP connection fields and the local model directory.
@@ -903,7 +974,9 @@ function updateLocalModelHelp() {
   const download = $("asr-model-download");
   download.textContent = "下载 " + info.name + " 模型";
   download.hidden = true;
+  $("asr-model-remove").hidden = true;
   $("asr-model-dir").value = "";
+  $("asr-model-dir").title = "";
   $("asr-download-status").textContent = "正在检查本机模型…";
   $("asr-download-progress-wrap").hidden = true;
   void refreshLocalModel();
@@ -922,11 +995,17 @@ async function refreshLocalModel(start = false) {
     const downloading = status.state === "downloading";
     const ready = status.state === "ready";
     $("asr-model-dir").value = status.directory;
+    $("asr-model-dir").title = status.directory;
     download.hidden = ready;
     download.disabled = downloading;
+    $("asr-model-remove").hidden = !status.can_uninstall || downloading;
     if (downloading) renderLocalModelProgress(status);
     else {
       message.textContent = ready ? "模型已就绪。" : status.error || "下载后将自动安装到此位置。";
+      if (ready && !status.can_uninstall) {
+        message.textContent += state.savedModelSettings.credentials?.can_manage
+          ? "此目录由外部管理，请手动管理模型文件。" : "请在运行声记的电脑上卸载。";
+      }
       $("asr-download-progress-wrap").hidden = true;
     }
     if (downloading) modelStatusTimer = window.setTimeout(refreshLocalModel, 1000);
@@ -937,6 +1016,17 @@ async function refreshLocalModel(start = false) {
     message.textContent = error.message;
     $("asr-download-progress-wrap").hidden = true;
   }
+}
+
+// confirmModelRemoval removes only the model displayed at the time of confirmation.
+function confirmModelRemoval() {
+  const model = $("asr-local-model").value;
+  const name = localModelHelp.get(model).name;
+  confirmRemoval("卸载模型", "将从本机删除「" + name + "」的模型文件。已有录音、转录和纪要会保留。再次使用需重新下载。", async () => {
+    await api("/api/asr/models/" + encodeURIComponent(model), "DELETE");
+    await refreshLocalModel();
+    await refreshASRStatus();
+  });
 }
 
 // renderLocalModelProgress shows the actual transfer size for the current model asset.
@@ -1161,6 +1251,7 @@ async function importSelectedFiles() {
       notify(queueWarning);
     }
     if (first) {
+      state.group = "";
       await selectMeeting(first);
       await refreshList();
       if (!dialog.open) $("title").focus();
@@ -1256,6 +1347,7 @@ function renderAppUpdate() {
   const version = native?.version || release?.version;
   const announcement = version ? "发现新版本 v" + version : "";
   $("update-notice").hidden = !announcement;
+  $("help-update").hidden = !announcement;
   if ($("update-announcement").textContent !== announcement) $("update-announcement").textContent = announcement;
 
   const install = $("install-update");
@@ -1283,6 +1375,12 @@ function renderAppUpdate() {
   else if (!message && release) message = announcement + (canInstall ? "，安装后会自动重启。" : "。可前往发布页下载安装包。");
   else if (!message && checked) message = "当前没有可用更新。";
   else if (!message) message = supported ? "可以手动检查更新。" : "请在版本历史中查看可用版本。";
+  const detail = $("update-error");
+  const technical = /^GitHub 返回 HTTP \d{3}$/.test(message);
+  detail.hidden = !technical;
+  if (!technical) detail.open = false;
+  detail.querySelector("p").textContent = technical ? message : "";
+  if (technical) message = "暂时无法检查更新。请稍后重试，或打开「版本历史」手动下载。";
   if (status.textContent !== message) status.textContent = message;
   status.dataset.tone = native?.error || error ? "error" : "";
 
@@ -1342,15 +1440,25 @@ function toggleSidebar() {
   button.setAttribute("aria-label", button.title);
 }
 
+// syncToolbarInset keeps keyboard focus clear of the actual pinned player and wrapped actions.
+function syncToolbarInset() {
+  const toolbar = document.querySelector(".meeting-toolbar");
+  const height = getComputedStyle(toolbar).position === "sticky" ? toolbar.offsetHeight : 0;
+  $("workspace-content").style.scrollPaddingBlockStart = (height + 4) + "px";
+}
+
 // wireEvents binds the shared browser UI to the local Go API.
 function wireEvents() {
+  wireLibrary();
+  new ResizeObserver(syncToolbarInset).observe(document.querySelector(".meeting-toolbar"));
+  window.addEventListener("resize", syncToolbarInset);
   $("new-button").onclick = $("empty-new").onclick = () => openMeetingDialog();
   $("edit-title").onclick = () => { $("meeting-menu").open = false; openMeetingDialog(true); };
   $("library-toggle").onclick = (event) => setLibraryOpen(event.currentTarget.getAttribute("aria-expanded") !== "true");
   $("sidebar-toggle").onclick = toggleSidebar;
   document.addEventListener("pointerdown", (event) => {
     const toggle = $("library-toggle");
-    if (toggle.getAttribute("aria-expanded") === "true" && !toggle.closest(".library").contains(event.target)) setLibraryOpen(false);
+    if (toggle.getAttribute("aria-expanded") === "true" && !event.target.closest(".library, #library-menu, #group-dialog, #confirm-dialog")) setLibraryOpen(false);
   });
   document.querySelector(".library").addEventListener("keydown", (event) => {
     const toggle = $("library-toggle");
@@ -1380,10 +1488,14 @@ function wireEvents() {
     if ($("import-file").disabled) event.preventDefault();
   });
   $("settings-button").onclick = () => run(openSettings);
+  for (const button of document.querySelectorAll("[data-settings-target]")) {
+    button.onclick = () => focusSettingsSection($(button.dataset.settingsTarget));
+  }
   $("transcribe-settings").onclick = () => run(() => openSettings(true));
   $("asr-provider").onchange = () => updateASRSettings(true);
   $("asr-local-model").onchange = updateLocalModelHelp;
   $("asr-model-download").onclick = () => void refreshLocalModel(true);
+  $("asr-model-remove").onclick = confirmModelRemoval;
   $("provider").onchange = () => updateSummarySettings(true);
   $("llm-preset-model").onchange = (event) => { $("llm-model").value = event.target.value; };
   for (const kind of ["asr", "llm"]) {
@@ -1448,19 +1560,16 @@ function wireEvents() {
     $("export-menu").open = false;
     $("export-menu").querySelector("summary").focus();
   };
-  $("delete-button").onclick = () => run(async () => {
+  $("delete-button").onclick = () => {
     $("meeting-menu").open = false;
-    if (!window.confirm("删除「" + state.meeting.title + "」及其音频？")) return;
-    await api(pathFor(), "DELETE");
-    state.noteDrafts.delete(state.id);
-    await selectMeeting("");
-    await refreshList();
-  });
+    confirmMeetingRemoval(state.meeting);
+  };
   onSubmit("meeting-form", async () => {
     const details = {title: $("meeting-title").value};
     if (!state.rename) details.mode = $("meeting-mode").value;
     const result = await api(state.rename ? pathFor() : "/api/meetings", state.rename ? "PATCH" : "POST", details);
     $("meeting-dialog").close();
+    if (!state.rename) state.group = "";
     await selectMeeting(result.id);
     await refreshList();
     if (!state.rename) $("title").focus();

@@ -86,7 +86,7 @@ func (a *App) lookup(w http.ResponseWriter, r *http.Request) (Meeting, bool) {
 // meetings returns a page of recordings matching the optional text search.
 func (a *App) meetings(w http.ResponseWriter, r *http.Request) {
 	p, _ := strconv.Atoi(r.URL.Query().Get("page"))
-	list, err := a.listMeetings(strings.TrimSpace(r.URL.Query().Get("q")), 50, max(0, min(p, 1_000_000))*50)
+	list, err := a.listMeetings(strings.TrimSpace(r.URL.Query().Get("q")), r.URL.Query().Get("group"), 50, max(0, min(p, 1_000_000))*50)
 	if err != nil {
 		serverFailure(w, err)
 		return

@@ -26,9 +26,12 @@ func TestHelpAndUpdates(t *testing.T) {
 	must(t, page.Route("**/api/update*", func(route pw.Route) {
 		status, body := http.StatusOK, `{"available":true,"version":"9.9.9","release_url":"`+releaseURL+`"}`
 		if strings.HasSuffix(route.Request().URL(), "?refresh=1") {
-			if checks.Add(1) == 1 {
+			switch checks.Add(1) {
+			case 1:
 				status, body = http.StatusBadGateway, `{"error":"无法访问 GitHub。请检查网络连接后重试。"}`
-			} else {
+			case 2:
+				status, body = http.StatusBadGateway, `{"error":"GitHub 返回 HTTP 403"}`
+			default:
 				body = `{"available":false}`
 			}
 		}
@@ -58,7 +61,13 @@ func TestHelpAndUpdates(t *testing.T) {
 	must(t, check.Click())
 	must(t, expect(about.Locator("#update-status")).ToContainText("无法访问 GitHub"))
 	must(t, check.Click())
+	must(t, expect(about.Locator("#update-status")).ToContainText("版本历史"))
+	must(t, expect(about.Locator("#update-error p")).ToBeHidden())
+	must(t, about.Locator("#update-error summary").Click())
+	must(t, expect(about.Locator("#update-error p")).ToHaveText("GitHub 返回 HTTP 403"))
+	must(t, check.Click())
 	must(t, expect(about.Locator("#update-status")).ToHaveText("当前没有可用更新。"))
+	must(t, expect(about.Locator("#update-error")).ToBeHidden())
 	must(t, expect(page.Locator("#update-notice")).ToBeHidden())
 }
 

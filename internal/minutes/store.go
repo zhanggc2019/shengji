@@ -31,6 +31,7 @@ type Segment = transcript.Segment
 type Meeting struct {
 	Mode                 string                `json:"mode"`
 	ID                   string                `json:"id"`
+	GroupID              string                `json:"group_id,omitempty"`
 	Title                string                `json:"title"`
 	Notes                string                `json:"notes"`
 	CreatedAt            string                `json:"created_at"`
@@ -120,6 +121,7 @@ type App struct {
 	closeOnce      sync.Once
 	modelMu        sync.Mutex
 	modelDownloads map[string]localModelStatus
+	modelUsers     map[string]int
 	modelWorkers   sync.WaitGroup
 }
 
@@ -129,6 +131,14 @@ CREATE TABLE IF NOT EXISTS meetings (
 	created_at TEXT NOT NULL, audio TEXT NOT NULL DEFAULT '', duration REAL NOT NULL DEFAULT 0,
 	recording TEXT NOT NULL DEFAULT 'idle', segments TEXT NOT NULL DEFAULT '[]', summary TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS meeting_groups (
+	id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE
+);
+CREATE TABLE IF NOT EXISTS meeting_memberships (
+	meeting_id TEXT PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
+	group_id TEXT NOT NULL REFERENCES meeting_groups(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS memberships_by_group ON meeting_memberships(group_id);
 CREATE TABLE IF NOT EXISTS jobs (
 	id INTEGER PRIMARY KEY, meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
 	kind TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'queued', language TEXT NOT NULL DEFAULT '',
@@ -181,6 +191,7 @@ func Open(root string, capture Capture, ai AI) (*App, error) {
 		transcriptions: transcriptionRuns{active: make(map[int64]transcriptionRun)},
 	}
 	a.modelDownloads = make(map[string]localModelStatus)
+	a.modelUsers = make(map[string]int)
 	if a.ai == nil {
 		a.ai = &HTTPAI{}
 	}
@@ -309,12 +320,13 @@ func (a *App) getMeeting(id string) (Meeting, error) {
 	var audioSeconds sql.NullFloat64
 	var elapsed sql.NullInt64
 	err := a.db.QueryRow(`SELECT m.id,m.title,m.mode,m.notes,m.created_at,m.audio,m.duration,m.recording,m.segments,m.summary,
-		COALESCE(source.config,''),source.audio_seconds,source.elapsed_ms
-		FROM meetings m LEFT JOIN jobs source ON source.id=(SELECT id FROM jobs
+		COALESCE(source.config,''),source.audio_seconds,source.elapsed_ms,COALESCE(g.group_id,'')
+		FROM meetings m LEFT JOIN meeting_memberships g ON g.meeting_id=m.id
+		LEFT JOIN jobs source ON source.id=(SELECT id FROM jobs
 			WHERE meeting_id=m.id AND kind='transcription' AND state='completed' ORDER BY id DESC LIMIT 1)
 		WHERE m.id=?`, id).
 		Scan(&m.ID, &m.Title, &m.Mode, &m.Notes, &m.CreatedAt, &m.audio, &m.Duration, &m.Recording, &raw, &m.Summary,
-			&sourceConfig, &audioSeconds, &elapsed)
+			&sourceConfig, &audioSeconds, &elapsed, &m.GroupID)
 	if err != nil {
 		return m, err
 	}
@@ -359,11 +371,13 @@ func readTranscriptionMetrics(audio sql.NullFloat64, elapsed sql.NullInt64, dura
 }
 
 // listMeetings searches titles, notes and transcript text without loading recordings.
-func (a *App) listMeetings(query string, limit, offset int) ([]Meeting, error) {
-	rows, err := a.db.Query(`SELECT id,title,mode,created_at,audio,duration,recording FROM meetings
-		WHERE ?='' OR instr(lower(title), lower(?))>0 OR instr(lower(notes), lower(?))>0
-		OR EXISTS(SELECT 1 FROM json_each(segments) AS s WHERE instr(lower(json_extract(s.value,'$.text')),lower(?))>0)
-		ORDER BY created_at DESC,id LIMIT ? OFFSET ?`, query, query, query, query, limit, offset)
+func (a *App) listMeetings(query, group string, limit, offset int) ([]Meeting, error) {
+	rows, err := a.db.Query(`SELECT id,title,mode,created_at,audio,duration,recording,COALESCE(g.group_id,'') FROM meetings m
+		LEFT JOIN meeting_memberships g ON g.meeting_id=m.id
+		WHERE (?='' OR COALESCE(g.group_id,'ungrouped')=?) AND
+		(?='' OR instr(lower(title), lower(?))>0 OR instr(lower(notes), lower(?))>0
+		OR EXISTS(SELECT 1 FROM json_each(segments) AS s WHERE instr(lower(json_extract(s.value,'$.text')),lower(?))>0))
+		ORDER BY created_at DESC,id LIMIT ? OFFSET ?`, group, group, query, query, query, query, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -371,7 +385,7 @@ func (a *App) listMeetings(query string, limit, offset int) ([]Meeting, error) {
 	list := []Meeting{}
 	for rows.Next() {
 		var m Meeting
-		if err = rows.Scan(&m.ID, &m.Title, &m.Mode, &m.CreatedAt, &m.audio, &m.Duration, &m.Recording); err != nil {
+		if err = rows.Scan(&m.ID, &m.Title, &m.Mode, &m.CreatedAt, &m.audio, &m.Duration, &m.Recording, &m.GroupID); err != nil {
 			return nil, err
 		}
 		m.HasAudio = m.audio != ""

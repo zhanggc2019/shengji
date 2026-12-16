@@ -86,6 +86,7 @@ func checkSharedWorkspace(t *testing.T, page, peer pw.Page, url, providerURL str
 	must(t, details.Click())
 	must(t, expect(role(peer.Locator("body"), "button", "发布", true)).ToBeVisible())
 	must(t, role(root, "button", "编辑转录片段 1", true).Click())
+	must(t, expect(role(root, "dialog", "编辑转录片段", true)).ToBeVisible())
 	must(t, page.Locator("#segment-dialog").GetByLabel("文本", pw.LocatorGetByLabelOptions{Exact: pw.Bool(true)}).Fill("下周发布，李工负责"))
 	must(t, role(page.Locator("#segment-dialog"), "button", "保存", true).Click())
 	must(t, expect(root.GetByText("下周发布，李工负责", pw.LocatorGetByTextOptions{Exact: pw.Bool(true)})).ToBeVisible())
@@ -248,6 +249,19 @@ func checkTimedTextLayout(t *testing.T, page pw.Page) {
 	})()`)
 	_, err := page.WaitForFunction(`() => document.querySelector('audio').readyState > 0`, nil)
 	must(t, err)
+	words := paragraph.Locator(".token")
+	must(t, page.Locator(".stamp").First().Focus())
+	must(t, page.Keyboard().Press("Tab"))
+	must(t, expect(words.First()).ToBeFocused())
+	must(t, page.Keyboard().Press("ArrowRight"))
+	must(t, expect(words.Nth(1)).ToBeFocused())
+	must(t, expect(paragraph.Locator(`.token[tabindex="0"]`)).ToHaveCount(1))
+	must(t, page.Keyboard().Press("Tab"))
+	must(t, expect(page.Locator(".segment-edit").First()).ToBeFocused())
+	must(t, page.Keyboard().Press("Shift+Tab"))
+	must(t, expect(words.Nth(1)).ToBeFocused())
+	must(t, page.Keyboard().Press("ArrowLeft"))
+	must(t, expect(words.First()).ToBeFocused())
 	must(t, role(paragraph, "button", "发布", true).Click())
 	_, err = page.WaitForFunction(`() => document.querySelector('audio').currentTime >= 0.5`, nil)
 	must(t, err)
@@ -305,6 +319,7 @@ func checkRecordingShortcut(t *testing.T, page pw.Page) {
 	must(t, role(library, "button", "另一场会议").Click())
 	heading := role(root, "heading", "另一场会议", true)
 	must(t, expect(heading).ToBeVisible())
+	must(t, expect(role(library, "button", "另一场会议")).ToBeFocused())
 	_, err := page.Evaluate(`() => {
 		state.recording = {meeting_id: state.id, state: "recording", seconds: 128, mic_peak: .6};
 		renderControls();
@@ -360,6 +375,57 @@ func checkNarrowWorkspace(t *testing.T, browser pw.Browser, url string) {
 	saveScreenshot(t, page, *mobileShot)
 	must(t, page.SetViewportSize(320, 720))
 	checkPageCondition(t, page, noOverflow)
+	hint := page.Locator(".table-hint").First()
+	must(t, expect(hint).ToBeVisible())
+	_, err = page.Locator(".summary-table").First().Evaluate("(table) => { table.scrollLeft = table.scrollWidth; }", nil)
+	must(t, err)
+	must(t, expect(hint).ToBeHidden())
+	must(t, role(root, "tab", "转录", true).Click())
+	checkReverseFocus(t, page)
+	checkCompactRecording(t, page)
+}
+
+// checkReverseFocus makes sure the pinned player never covers focus during keyboard review.
+func checkReverseFocus(t *testing.T, page pw.Page) {
+	t.Helper()
+	_, err := page.WaitForFunction(`() => {
+		const scroller = document.querySelector('#workspace-content');
+		const bar = document.querySelector('.meeting-toolbar');
+		return parseFloat(getComputedStyle(scroller).scrollPaddingBlockStart) >= bar.offsetHeight;
+	}`, nil)
+	must(t, err)
+	must(t, page.Locator(".segment-edit").Last().Focus())
+	for i := 0; i < 12; i++ {
+		must(t, page.Keyboard().Press("Shift+Tab"))
+		checkPageCondition(t, page, `() => {
+			const button = document.activeElement;
+			const rect = button.getBoundingClientRect();
+			return button.closest('.segment') && rect.top >= document.querySelector('.meeting-toolbar').getBoundingClientRect().bottom &&
+				rect.bottom <= innerHeight;
+		}`)
+	}
+}
+
+// checkCompactRecording combines recording, connection loss and an available update at layout breakpoints.
+func checkCompactRecording(t *testing.T, page pw.Page) {
+	t.Helper()
+	for _, width := range []int{320, 360, 421, 561, 721, 961} {
+		must(t, page.SetViewportSize(width, 640))
+		checkPageCondition(t, page, `() => {
+			state.recording = {state:'error', meeting_id:'other', seconds:36100};
+			state.online = false;
+			setConnection('正在重新连接');
+			appUpdate.release = {version:'9.9.9', release_url:'https://example.org/'};
+			renderControls();
+			renderAppUpdate();
+			const library = document.querySelector('#library-toggle').getBoundingClientRect();
+			const recording = document.querySelector('#recording-badge').getBoundingClientRect();
+			const help = document.querySelector('#help-menu').getBoundingClientRect();
+			const label = document.querySelector(innerWidth <= 560 ? '.connection-short' : '.connection-label');
+			return label.offsetWidth > 1 && recording.width > 0 && library.right <= recording.left &&
+				help.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth;
+		}`)
+	}
 }
 
 // checkShortWorkspace covers the usable viewport of a small or highly scaled desktop window.
@@ -381,6 +447,11 @@ func checkShortWorkspace(t *testing.T, browser pw.Browser, url string) {
 			must(t, role(root, "button", "会议库", true).Click())
 		}
 		dialog := openSettings(t, page)
+		must(t, role(dialog, "button", "AI 纪要", true).Click())
+		must(t, expect(dialog.Locator("#provider")).ToBeFocused())
+		must(t, expect(dialog.Locator("#provider")).ToBeInViewport())
+		must(t, role(dialog, "button", "转录", true).Click())
+		must(t, expect(dialog.Locator("#asr-provider")).ToBeFocused())
 		selectValue(t, dialog.GetByLabel("转录服务", pw.LocatorGetByLabelOptions{Exact: pw.Bool(true)}), "sherpa")
 		checkPageCondition(t, page, `(() => {
 			const dialog = document.querySelector('#settings-dialog');
@@ -438,6 +509,9 @@ func checkThemes(t *testing.T, page pw.Page, url string) {
 	checkPalette(t, page, "light")
 	must(t, expect(role(root, "button", "新建记录", true)).ToHaveCount(1))
 	must(t, expect(role(root, "button", "导入音视频", true)).ToHaveCount(1))
+	must(t, role(root, "button", "新建记录", true).Click())
+	must(t, expect(role(root, "dialog", "新建记录", true)).ToBeVisible())
+	must(t, page.Keyboard().Press("Escape"))
 	must(t, page.Locator("#sidebar-toggle").Click())
 	must(t, expect(page.Locator(".library")).ToBeHidden())
 	must(t, page.Locator("#sidebar-toggle").Click())
@@ -457,6 +531,59 @@ func checkThemes(t *testing.T, page pw.Page, url string) {
 	must(t, page.EmulateMedia(pw.PageEmulateMediaOptions{ColorScheme: pw.ColorSchemeDark}))
 	must(t, role(root, "button", "切换到浅色主题", true).Click())
 	checkPalette(t, page, "light")
+}
+
+// checkLibraryActions exercises cross-client groups, drag, menu moves and cancellation on a non-current row.
+func checkLibraryActions(t *testing.T, page, peer pw.Page, url string) {
+	t.Helper()
+	const name = "分组操作样例"
+	response := request(t, http.MethodPost, url+"/api/meetings", map[string]string{"title": name}, http.StatusCreated)
+	must(t, response.Body.Close())
+	row := page.Locator("#meeting-list .library-row").Filter(pw.LocatorFilterOptions{HasText: name})
+	must(t, expect(row).ToBeVisible())
+	must(t, page.Locator("#create-group").Click())
+	must(t, page.Locator("#group-name").Fill("验收项目"))
+	must(t, page.Locator("#save-group").Click())
+	folder := page.Locator("#group-list .library-row").Filter(pw.LocatorFilterOptions{HasText: "验收项目"})
+	must(t, expect(folder).ToBeVisible())
+	must(t, expect(peer.Locator("#group-list")).ToContainText("验收项目"))
+	must(t, row.Locator(".meeting-item").DragTo(folder.Locator(".group-item")))
+	must(t, expect(folder.Locator("small")).ToHaveText("1"))
+	must(t, expect(peer.Locator("#meeting-list .record-group")).ToHaveText("验收项目"))
+	must(t, folder.Locator(".library-more").Click())
+	must(t, expect(page.Locator("#library-menu-name")).ToHaveText("验收项目"))
+	must(t, page.Locator("#rename-group").Click())
+	must(t, page.Locator("#group-name").Fill("修改后的项目"))
+	must(t, page.Locator("#save-group").Click())
+	folder = page.Locator("#group-list .library-row").Filter(pw.LocatorFilterOptions{HasText: "修改后的项目"})
+	must(t, expect(peer.Locator("#meeting-list .record-group")).ToHaveText("修改后的项目"))
+	must(t, folder.Locator(".group-item").Click())
+	must(t, expect(page.Locator(".meeting-item")).ToHaveCount(1))
+	must(t, expect(folder.Locator(".group-item")).ToBeFocused())
+	must(t, row.Locator(".library-more").Click())
+	must(t, page.Locator("#move-record").Click())
+	must(t, page.Locator("#save-group").Click())
+	must(t, expect(page.Locator(".meeting-item")).ToHaveCount(0))
+	must(t, page.Locator(`[data-group=""]`).Click())
+	must(t, folder.Locator(".library-more").Click())
+	must(t, page.Locator("#library-delete").Click())
+	confirm := page.Locator("#confirm-dialog")
+	must(t, expect(confirm).ToContainText("未分组"))
+	must(t, page.Locator("#confirm-action").Click())
+	must(t, expect(page.Locator("#group-list")).ToBeHidden())
+	title, err := page.Locator("#title").TextContent()
+	must(t, err)
+	must(t, row.Locator(".library-more").Click())
+	must(t, page.Locator("#library-delete").Click())
+	must(t, expect(confirm).ToContainText(name))
+	must(t, expect(role(confirm, "button", "取消", true)).ToBeFocused())
+	must(t, role(confirm, "button", "取消", true).Click())
+	must(t, expect(row).ToBeVisible())
+	must(t, row.Locator(".library-more").Click())
+	must(t, page.Locator("#library-delete").Click())
+	must(t, page.Locator("#confirm-action").Click())
+	must(t, expect(row).ToHaveCount(0))
+	must(t, expect(page.Locator("#title")).ToHaveText(title))
 }
 
 // checkSettingsDuringRefresh puts a click in the same event loop tick as a background update.

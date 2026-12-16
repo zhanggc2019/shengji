@@ -107,12 +107,14 @@ func checkAutomaticTranscription(t *testing.T, page pw.Page, audio pw.InputFile,
 	must(t, expect(page.Locator("#notice")).ToContainText("已提交 3 条转录"))
 	must(t, expect(page.Locator("#transcription-queue-status")).ToContainText("条排队"))
 	must(t, expect(page.Locator("#transcription-task-title")).ToHaveText("正在转录"))
-	_, err := page.Evaluate(`() => renderTranscriptionQueue({limit: 2, tasks: [...state.transcriptionTasks.values()].map(task =>
-		task.meeting_id === state.id ? {...task, audio_seconds: 1800, processed_seconds: 450, elapsed_seconds: 120, remaining_seconds: 360} : task)})`)
-	must(t, err)
-	must(t, expect(page.Locator("#transcription-task-progress")).ToHaveAttribute("value", "25"))
-	must(t, expect(page.Locator("#transcription-task-detail")).ToContainText("预计剩余约 6 分钟"))
-	_, err = page.WaitForFunction("() => !state.busy", nil)
+	// Read both fixture values in the same browser turn before the next live status packet.
+	checkPageCondition(t, page, `() => {
+		renderTranscriptionQueue({limit: 2, tasks: [...state.transcriptionTasks.values()].map(task =>
+			task.meeting_id === state.id ? {...task, audio_seconds: 1800, processed_seconds: 450, elapsed_seconds: 120, remaining_seconds: 360} : task)});
+		return document.querySelector("#transcription-task-progress").getAttribute("value") === "25" &&
+			document.querySelector("#transcription-task-detail").textContent.includes("预计剩余约 6 分钟");
+	}`)
+	_, err := page.WaitForFunction("() => !state.busy", nil)
 	must(t, err)
 	must(t, role(page.Locator("#meeting-list"), "button", "并行录音 3").Click())
 	must(t, expect(page.Locator("#transcription-task-title")).ToHaveText("等待转录"))
@@ -222,12 +224,22 @@ func checkModelChoices(t *testing.T, page pw.Page) {
 	must(t, err)
 	const modelsRoute = "**/api/asr/models/qwen3-asr"
 	var installed atomic.Bool
+	var removed atomic.Bool
 	must(t, page.Route(modelsRoute, func(route pw.Route) {
 		status := "downloading"
-		if route.Request().Method() == http.MethodGet && installed.Load() {
+		if route.Request().Method() == http.MethodDelete {
+			removed.Store(true)
+			if err := route.Fulfill(pw.RouteFulfillOptions{Status: pw.Int(http.StatusNoContent)}); err != nil {
+				t.Errorf("remove model fixture: %v", err)
+			}
+			return
+		}
+		if removed.Load() {
+			status = "missing"
+		} else if route.Request().Method() == http.MethodGet && installed.Load() {
 			status = "ready"
 		}
-		body, err := json.Marshal(map[string]any{"state": status, "directory": directory, "stage": "archive", "received": 50 << 20, "total": 200 << 20})
+		body, err := json.Marshal(map[string]any{"state": status, "can_uninstall": status == "ready", "directory": directory, "stage": "archive", "received": 50 << 20, "total": 200 << 20})
 		if err != nil {
 			t.Errorf("model status fixture: %v", err)
 		}
@@ -252,6 +264,22 @@ func checkModelChoices(t *testing.T, page pw.Page) {
 	must(t, expect(page.Locator("#transcribe-speaker-hint")).ToBeHidden())
 	openSettings(t, page)
 	must(t, expect(model).ToHaveValue("qwen3-asr"))
+	remove := role(dialog, "button", "卸载模型", true)
+	confirm := page.Locator("#confirm-dialog")
+	must(t, remove.Click())
+	must(t, expect(confirm).ToContainText("Qwen3-ASR 0.6B"))
+	must(t, role(confirm, "button", "取消", true).Click())
+	if removed.Load() {
+		t.Fatal("cancel uninstalled the model")
+	}
+	must(t, remove.Click())
+	must(t, role(confirm, "button", "确认卸载", true).Click())
+	must(t, expect(confirm).ToBeHidden())
+	must(t, expect(download).ToBeEnabled())
+	must(t, expect(download).ToBeVisible())
+	if !removed.Load() {
+		t.Fatal("missing uninstall request")
+	}
 	selectValue(t, provider, "openai")
 	must(t, expect(location).ToBeHidden())
 	must(t, role(dialog, "button", "取消", true).Click())
@@ -259,6 +287,7 @@ func checkModelChoices(t *testing.T, page pw.Page) {
 
 // checkSummaryChoices verifies that each cloud preset saves its model and write-only API key.
 func checkSummaryChoices(t *testing.T, page pw.Page, url string) {
+	must(t, expect(page.Locator("#provider option")).ToHaveText([]string{"Ollama", "DeepSeek", "智谱", "硅基流动", "OpenAI 兼容"}))
 	for _, entry := range []struct{ provider, model string }{
 		{"deepseek", "deepseek-v4-pro"}, {"zhipu", "glm-5.3"}, {"siliconflow", "deepseek-ai/DeepSeek-V3"},
 	} {
@@ -295,5 +324,16 @@ func checkSummaryChoices(t *testing.T, page pw.Page, url string) {
 	must(t, expect(dialog).ToBeHidden())
 	dialog = openSettings(t, page)
 	must(t, expect(dialog.GetByLabel("清除已保存的摘要密钥")).ToBeHidden())
+	// The shortened label must still round-trip the original OpenAI-compatible settings.
+	selectValue(t, dialog.Locator("#provider"), "openai")
+	must(t, dialog.GetByLabel("摘要服务地址").Fill(url))
+	must(t, dialog.Locator("#llm-model").Fill("custom-summary"))
+	must(t, role(dialog, "button", "保存", true).Click())
+	must(t, expect(dialog).ToBeHidden())
+	dialog = openSettings(t, page)
+	must(t, expect(dialog.Locator("#provider")).ToHaveValue("openai"))
+	must(t, expect(dialog.Locator("#summary-legacy")).ToBeHidden())
+	must(t, expect(dialog.GetByLabel("摘要服务地址")).ToHaveValue(url))
+	must(t, expect(dialog.Locator("#llm-model")).ToHaveValue("custom-summary"))
 	must(t, role(dialog, "button", "取消", true).Click())
 }

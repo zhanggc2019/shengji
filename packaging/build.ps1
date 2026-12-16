@@ -53,10 +53,16 @@ try {
         '-binaryname', 'Shengji', '-productname', '声记', '-productcompany', 'OddMeta',
         '-productidentifier', 'net.oddmeta.oddminutes.go', '-productversion', $Version,
         '-productdescription', 'Local meeting recorder', '-productcopyright', 'OddMeta')
+    # Complete the version resource so Windows Explorer displays both file and product versions.
+    $oddInfoPath = Join-Path $oddAssets 'windows\info.json'
+    $oddInfo = Get-Content -Raw -LiteralPath $oddInfoPath -Encoding UTF8 | ConvertFrom-Json
+    $oddInfo.fixed | Add-Member -NotePropertyName product_version -NotePropertyValue $Version -Force
+    $oddInfo.info.'0409' | Add-Member -NotePropertyName FileVersion -NotePropertyValue $Version -Force
+    [System.IO.File]::WriteAllText($oddInfoPath, ($oddInfo | ConvertTo-Json -Depth 6))
     Invoke-BuildTool $Wails @('generate', 'syso', '-arch', $Architecture,
         '-icon', $oddIcon,
         '-manifest', (Join-Path $oddAssets 'windows\wails.exe.manifest'),
-        '-info', (Join-Path $oddAssets 'windows\info.json'), '-out', $oddResource)
+        '-info', $oddInfoPath, '-out', $oddResource)
     Invoke-BuildTool 'go' @('build', '-tags', 'production', '-trimpath', '-ldflags', $oddDesktopLinker,
         '-o', $oddDesktop, './cmd/shengji')
     Remove-Item -LiteralPath $oddResource

@@ -8,10 +8,14 @@
   <script src="/theme.js"></script>
   <link rel="icon" href="/favicon.ico">
   <link rel="stylesheet" href="/app.css">
+  <script src="/library.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
   <svg class="icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 9h18"/></symbol>
+    <symbol id="icon-more" viewBox="0 0 24 24"><path stroke-width="3.4" d="M5 12h.01M12 12h.01M19 12h.01"/></symbol>
+    <symbol id="icon-library" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/></symbol>
     <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
     <symbol id="icon-import" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
     <symbol id="icon-export" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
@@ -35,8 +39,12 @@
           <button id="new-button" class="primary"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>新建记录</button>
           <button id="import-button"><svg class="icon" aria-hidden="true"><use href="#icon-import"/></svg>导入音视频</button>
         </div>
-        <label class="search-label" for="search">会议库</label>
+        <div class="library-heading">
+          <label class="search-label" for="search">会议库</label>
+          <button class="quiet" id="create-group" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>新建分组</button>
+        </div>
         <div class="search-wrap"><input id="search" type="search" placeholder="搜索会议或转录" disabled></div>
+        <nav id="group-list" aria-label="记录分组" hidden></nav>
         <p id="transcription-queue-status" class="field-hint" role="status" hidden></p>
         <div id="meeting-list" class="meeting-list"></div>
         <button id="more-button" class="quiet" hidden>加载更多</button>
@@ -51,14 +59,18 @@
         <button id="sidebar-toggle" class="icon-button" aria-controls="library" aria-expanded="true" title="收起会议库" aria-label="收起会议库">
           <svg class="icon" aria-hidden="true"><use href="#icon-panel"/></svg>
         </button>
-        会议工作台
+        <span class="location-name">会议工作台</span>
       </div>
       <div class="topbar-actions">
         <span class="visually-hidden" id="recording-announcement" role="status"></span>
         <button id="recording-badge" type="button" title="查看录音会议" hidden>
           <span id="recording-label"></span><span class="clock" id="recording-clock" aria-hidden="true"></span>
         </button>
-        <span id="connection"><span class="connection-dot"></span><span class="connection-label">正在连接</span></span>
+        <span id="connection" role="status">
+          <span class="connection-dot" aria-hidden="true"></span>
+          <span class="connection-label">正在连接</span>
+          <span class="connection-short" aria-hidden="true">连接中</span>
+        </span>
         <details id="display-menu" class="meeting-menu">
           <summary class="icon-button" title="显示设置" aria-label="显示设置"><span aria-hidden="true">Aa</span></summary>
           <div class="meeting-menu-panel">
@@ -87,7 +99,7 @@
           </summary>
           <div class="meeting-menu-panel">
             <button type="button" id="help-button">使用帮助</button>
-            <button type="button" id="about-button">关于与更新</button>
+            <button type="button" id="about-button">关于与更新<span id="help-update" hidden>有新版</span></button>
             <a class="button" data-app-link="github_url" target="_blank" rel="noopener noreferrer" hidden>GitHub 项目</a>
           </div>
         </details>
@@ -232,7 +244,31 @@
     </main>
   </div>
 
-  <dialog id="meeting-dialog">
+  <div id="library-menu" popover="auto" role="dialog" aria-label="会议库操作">
+    <p id="library-menu-name" hidden></p>
+    <button id="move-record" type="button">移动到分组</button>
+    <button id="rename-group" type="button">重命名分组</button>
+    <button id="library-delete" class="danger" type="button">删除记录</button>
+  </div>
+  <dialog id="group-dialog" aria-labelledby="group-heading">
+    <form id="group-form">
+      <h2 id="group-heading">新建分组</h2>
+      <p id="move-title" class="field-hint" hidden></p>
+      <label id="group-target-label" for="group-target">目标分组</label>
+      <select id="group-target"></select>
+      <label id="group-name-label" for="group-name">分组名称</label>
+      <input id="group-name" maxlength="40" placeholder="输入分组名称" required>
+      <div class="dialog-actions"><button type="button" data-close>取消</button><button class="primary" id="save-group">创建</button></div>
+    </form>
+  </dialog>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-heading" aria-describedby="confirm-detail">
+    <form id="confirm-form">
+      <h2 id="confirm-heading"></h2>
+      <p id="confirm-detail"></p>
+      <div class="dialog-actions"><button type="button" data-close autofocus>取消</button><button id="confirm-action" class="record">确认删除</button></div>
+    </form>
+  </dialog>
+  <dialog id="meeting-dialog" aria-labelledby="meeting-dialog-title">
     <form id="meeting-form">
       <h2 id="meeting-dialog-title">新建记录</h2>
       <div id="meeting-mode-field" class="import-field">
@@ -249,7 +285,7 @@
     <ol class="help-steps">
       <li><strong>建立记录</strong>。点击「新建记录」开始录音，或点击「导入音视频」选择已有文件。</li>
       <li><strong>生成转录</strong>。在「模型设置」选用本机模型或在线服务，再回到记录点击「生成转录」。</li>
-      <li><strong>回听与导出</strong>。点击转录时间戳回听对应片段，通过「导出」保存音频或文字。</li>
+      <li><strong>回听与导出</strong>。点击时间戳回听对应片段。支持逐词回听时，按 Tab 进入该段，用左右方向键选词，按回车播放。通过「导出」保存音频或文字。</li>
     </ol>
     <div class="dialog-actions">
       <button type="button" data-close>关闭</button>
@@ -267,6 +303,10 @@
         <span id="about-version" class="version-label" hidden></span>
       </div>
       <p id="update-status" role="status">正在读取版本信息…</p>
+      <details id="update-error" hidden>
+        <summary>错误详情</summary>
+        <p class="field-hint"></p>
+      </details>
       <div class="download-progress" id="update-progress-wrap" hidden>
         <progress id="update-progress" max="100" aria-label="更新下载进度"></progress>
         <span id="update-progress-label" class="field-hint" aria-hidden="true"></span>
@@ -320,9 +360,9 @@
       <div class="dialog-actions"><button id="import-close" type="button" data-close>取消</button><button id="import-submit" class="primary" disabled>导入</button></div>
     </form>
   </dialog>
-  <dialog id="segment-dialog">
+  <dialog id="segment-dialog" aria-labelledby="segment-heading">
     <form id="segment-form">
-      <h2>编辑转录片段</h2>
+      <h2 id="segment-heading">编辑转录片段</h2>
       <label id="segment-speaker-label" for="segment-speaker">发言人</label><input id="segment-speaker" maxlength="100">
       <label for="segment-text">文本</label><textarea id="segment-text" rows="5" required></textarea>
       <label id="segment-rename-label" class="checkbox"><input type="checkbox" id="segment-rename"> 同步重命名本会议的同一发言人</label>
@@ -331,7 +371,13 @@
   </dialog>
   <dialog id="settings-dialog" aria-labelledby="settings-heading">
     <form id="settings-form">
-      <h2 id="settings-heading">模型设置</h2>
+      <div class="settings-header">
+        <h2 id="settings-heading">模型设置</h2>
+        <nav aria-label="跳转到模型设置">
+          <button type="button" data-settings-target="asr-provider">转录</button>
+          <button type="button" data-settings-target="provider">AI 纪要</button>
+        </nav>
+      </div>
       <div class="settings-content">
       <fieldset>
       <legend>转录</legend>
@@ -349,7 +395,10 @@
         <label for="asr-model-dir">模型保存位置</label>
         <input id="asr-model-dir" readonly spellcheck="false">
         <button id="asr-model-download" type="button" hidden></button>
-        <p id="asr-download-status" class="field-hint" role="status"></p>
+        <div class="model-status-line">
+          <p id="asr-download-status" class="field-hint" role="status"></p>
+          <button type="button" class="quiet danger" id="asr-model-remove" hidden>卸载模型</button>
+        </div>
         <div class="download-progress" id="asr-download-progress-wrap" hidden>
           <progress id="asr-download-progress" max="100" aria-label="模型下载进度"></progress>
           <span class="field-hint" id="asr-download-progress-label"></span>
@@ -366,6 +415,7 @@
       <fieldset>
       <legend>AI 纪要</legend>
       <label for="provider">摘要服务</label><select id="provider" name="provider"></select>
+      <p id="summary-legacy" class="field-hint" hidden>原摘要服务已从列表移除。保存后将使用下方配置，原服务的密钥会保留。</p>
       <label id="llm-url-label" for="llm-url">摘要服务地址</label><input id="llm-url" name="llm_url" type="url" required>
       <label id="llm-model-label" for="llm-model">摘要模型</label><input id="llm-model" name="llm_model" required>
       <select id="llm-preset-model" hidden disabled></select>

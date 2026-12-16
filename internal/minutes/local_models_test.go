@@ -122,6 +122,7 @@ func checkArchiveDownload(t *testing.T, family, packed string, expectedEntries i
 		}
 	}
 	waitFor("downloading", int64(half))
+	call(t, h, "DELETE", endpoint, nil, 409)
 	close(served)
 	waitFor("ready", 0)
 	entries, err := os.ReadDir(directory)
@@ -143,5 +144,69 @@ func checkArchiveDownload(t *testing.T, family, packed string, expectedEntries i
 	}
 	if err = json.Unmarshal(call(t, h, "GET", settingsEndpoint, nil, 200), &settings); err != nil || !settings.ASRModelReady {
 		t.Fatalf("installed model unavailable after reopening: %+v %v", settings, err)
+	}
+	if !status(h, "GET").CanUninstall {
+		t.Fatal("installed package should support removal")
+	}
+	call(t, h, "DELETE", endpoint, nil, 204)
+	if _, err = os.Stat(directory); !os.IsNotExist(err) || status(h, "GET").State != "missing" {
+		t.Fatalf("package still present after removal: %v", err)
+	}
+	if err = json.Unmarshal(call(t, h, "GET", settingsEndpoint, nil, 200), &settings); err != nil || settings.ASRModelReady {
+		t.Fatal("removed model is still available in settings")
+	}
+}
+
+// TestUninstallModelBoundaries keeps other packages, optional files and external directories intact.
+func TestUninstallModelBoundaries(t *testing.T) {
+	a, err := Open(t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	h := a.Handler(nil, true)
+	const model, endpoint = "sensevoice", "/api/asr/models/sensevoice"
+	managed, other, external := a.managedModelDir(model), a.managedModelDir("paraformer"), t.TempDir()
+	writeLocalModelFixture(t, external)
+	config := defaultSettings
+	config.ASRModelDir = external
+	call(t, h, "PUT", "/api/settings", config, 200)
+	call(t, h, "DELETE", endpoint, nil, 409)
+	call(t, h, "DELETE", "/api/asr/models/unknown", nil, 404)
+	writeLocalModelFixture(t, managed)
+	writeLocalModelFixture(t, other)
+	vad := filepath.Join(managed, "silero_vad.onnx")
+	if err = os.WriteFile(vad, []byte("optional"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("DELETE", "http://127.0.0.1"+endpoint, nil)
+	req.RemoteAddr = "192.168.1.11:5555"
+	resp := httptest.NewRecorder()
+	h.ServeHTTP(resp, req)
+	if resp.Code != 403 {
+		t.Fatalf("remote removal returned %d", resp.Code)
+	}
+	a.modelUsers[model]++
+	call(t, h, "DELETE", endpoint, nil, 409)
+	a.modelUsers[model]--
+	m, err := a.createMeeting(newID(), "正在转录", "test.wav", modeMeeting, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.db.Exec("INSERT INTO jobs(meeting_id,kind,state,config) VALUES(?,'transcription','running',?)", m.ID, `{"asr_provider":"sherpa","asr_model":"sensevoice"}`); err != nil {
+		t.Fatal(err)
+	}
+	call(t, h, "DELETE", endpoint, nil, 409)
+	if _, err = a.db.Exec("UPDATE jobs SET state='completed' WHERE meeting_id=?", m.ID); err != nil {
+		t.Fatal(err)
+	}
+	call(t, h, "DELETE", endpoint, nil, 204)
+	for _, file := range []string{localModelFile, localTokensFile} {
+		if _, err = os.Stat(filepath.Join(managed, file)); !os.IsNotExist(err) {
+			t.Fatalf("%s was not removed: %v", file, err)
+		}
+	}
+	if _, err = os.Stat(vad); err != nil || !hasLocalModel("paraformer", other) || !hasLocalModel(model, external) {
+		t.Fatal("unrelated files removed")
 	}
 }

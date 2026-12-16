@@ -14,6 +14,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/w32"
 	"github.com/zhanggc2019/shengji/internal/buildinfo"
 	"golang.org/x/sys/windows"
 )
@@ -118,11 +119,34 @@ func (session *desktopSession) showWindow() {
 	}
 }
 
+// applyWindowIcons sets both sizes because Windows can choose either icon for the taskbar.
+func applyWindowIcons(window *application.WebviewWindow, small, large w32.HICON) {
+	hwnd := w32.HWND(uintptr(window.NativeWindow()))
+	if hwnd == 0 {
+		return
+	}
+	if small != 0 {
+		w32.SendMessage(hwnd, w32.WM_SETICON, w32.ICON_SMALL, uintptr(small))
+	}
+	if large != 0 {
+		w32.SendMessage(hwnd, w32.WM_SETICON, w32.ICON_BIG, uintptr(large))
+	}
+}
+
 // run keeps the shared local server alive while the native window is hidden.
 func (session *desktopSession) run(ctx context.Context, address string, icon []byte) error {
 	app := session.app
+	var small, large w32.HICON
 	if len(icon) > 0 {
 		app.SetIcon(icon)
+		small, _ = w32.CreateSmallHIconFromImage(icon)
+		large, _ = w32.CreateLargeHIconFromImage(icon)
+		if small != 0 {
+			defer w32.DestroyIcon(small)
+		}
+		if large != 0 {
+			defer w32.DestroyIcon(large)
+		}
 	}
 	session.origin = address
 	updateCtx, cancelUpdates := context.WithCancel(ctx)
@@ -141,7 +165,11 @@ func (session *desktopSession) run(ctx context.Context, address string, icon []b
 			window.Hide()
 		})
 		session.window.Store(window)
+		window.OnWindowEvent(events.Common.WindowShow, func(*application.WindowEvent) {
+			applyWindowIcons(window, small, large)
+		})
 		window.OnWindowEvent(events.Windows.WebViewNavigationCompleted, func(*application.WindowEvent) {
+			applyWindowIcons(window, small, large)
 			session.publishUpdate()
 		})
 	})

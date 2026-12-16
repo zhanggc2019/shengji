@@ -17,12 +17,15 @@ var summaryProfiles = []SummaryProfile{
 		KeyEnv: "SHENGJI_ZHIPU_API_KEY", url: "https://open.bigmodel.cn/api/paas/v4/chat/completions"},
 	{ID: "siliconflow", Name: "硅基流动", Models: []string{"Qwen/Qwen3-32B", "deepseek-ai/DeepSeek-V3", "Pro/zai-org/GLM-5.1"},
 		KeyEnv: "SHENGJI_SILICONFLOW_API_KEY", url: "https://api.siliconflow.cn/v1/chat/completions"},
-	{ID: "openai", Name: "OpenAI 兼容（含 Groq）"},
-	{ID: "claude", Name: "Claude"},
+	{ID: "openai", Name: "OpenAI 兼容"},
 }
 
 // summaryProfile finds the same provider used by the settings dialog and API client.
 func summaryProfile(id string) (SummaryProfile, bool) {
+	// Existing installations and queued jobs may still use a retired custom endpoint.
+	if id == "claude" {
+		return SummaryProfile{ID: id}, true
+	}
 	for _, profile := range summaryProfiles {
 		if profile.ID == id {
 			return profile, true
@@ -31,6 +34,7 @@ func summaryProfile(id string) (SummaryProfile, bool) {
 	return SummaryProfile{}, false
 }
 
+// endpoint resolves the API URL for a preset or previously configured provider.
 func (profile SummaryProfile) endpoint(base string) string {
 	if profile.url != "" {
 		return profile.url

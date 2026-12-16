@@ -126,10 +126,20 @@ func (a *App) transcribe(ctx context.Context, config Settings, filename, languag
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
-	if config.ASRProvider == "sherpa" && !hasLocalModel(config.ASRModel, config.ASRModelDir) {
-		config.ASRModelDir = a.resolveLocalModelDir(config.ASRModel, config)
-		if config.ASRModelDir == "" {
-			return nil, 0, errors.New("请先在「模型设置」下载本机转录模型")
+	if config.ASRProvider == "sherpa" {
+		a.modelMu.Lock()
+		a.modelUsers[config.ASRModel]++
+		a.modelMu.Unlock()
+		defer func() {
+			a.modelMu.Lock()
+			a.modelUsers[config.ASRModel]--
+			a.modelMu.Unlock()
+		}()
+		if !hasLocalModel(config.ASRModel, config.ASRModelDir) {
+			config.ASRModelDir = a.resolveLocalModelDir(config.ASRModel, config)
+			if config.ASRModelDir == "" {
+				return nil, 0, errors.New("请先在「模型设置」下载本机转录模型")
+			}
 		}
 	}
 	key, err := a.credential(config.asrCredentialScope())

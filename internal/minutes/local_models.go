@@ -51,9 +51,10 @@ var localModelSources = map[string]localModelSource{
 }
 
 type localModelStatus struct {
-	Directory string `json:"directory"`
-	State     string `json:"state"`
-	Error     string `json:"error,omitempty"`
+	Directory    string `json:"directory"`
+	State        string `json:"state"`
+	CanUninstall bool   `json:"can_uninstall,omitempty"`
+	Error        string `json:"error,omitempty"`
 	modelDownloadProgress
 }
 
@@ -122,6 +123,10 @@ func (a *App) serveLocalModel(w http.ResponseWriter, r *http.Request) {
 		} else if status.State == "" {
 			status.State = "missing"
 		}
+	}
+	if status.State != "downloading" && status.Directory == a.managedModelDir(model) && canManageCredentials(r) {
+		files, err := a.managedModelFiles(model)
+		status.CanUninstall = err == nil && len(files) > 0
 	}
 	respond(w, http.StatusOK, status)
 }

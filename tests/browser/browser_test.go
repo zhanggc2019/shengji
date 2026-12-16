@@ -137,6 +137,7 @@ func TestBrowserSmoke(t *testing.T) {
 	checkPureTranscript(t, page, audio)
 	checkModelChoices(t, page)
 	checkSummaryChoices(t, page, url)
+	checkLibraryActions(t, page, peer, url)
 	errorMu.Lock()
 	defer errorMu.Unlock()
 	for _, err := range pageErrors {

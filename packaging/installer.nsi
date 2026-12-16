@@ -50,13 +50,18 @@ Section "声记" SEC_APP
     File "${ODDMINUTES_SHERPA}\ONNX-Runtime-ThirdPartyNotices.txt"
     SetOutPath "$INSTDIR"
   !endif
-  CreateShortcut "$SMPROGRAMS\声记.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
+  File /oname=Shengji-brand.ico "oddminutes.ico"
+  CreateShortcut "$SMPROGRAMS\声记.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}" "" "$INSTDIR\Shengji-brand.ico" 0
+  ; Refresh this application's shell entries without clearing other applications' icons.
+  System::Call 'shell32::SHChangeNotify(i 0x2000, i 0x5, w "$INSTDIR\${PRODUCT_EXECUTABLE}", p 0)'
+  System::Call 'shell32::SHChangeNotify(i 0x2000, i 0x5, w "$SMPROGRAMS\声记.lnk", p 0)'
   !insertmacro wails.writeUninstaller
   WriteRegStr HKCU "${SHENGJI_INSTALL_KEY}" "InstallDir" "$INSTDIR"
 SectionEnd
 
 Section "$(DesktopShortcutLabel)" SEC_DESKTOP_SHORTCUT
-  CreateShortcut "$DESKTOP\声记.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
+  CreateShortcut "$DESKTOP\声记.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}" "" "$INSTDIR\Shengji-brand.ico" 0
+  System::Call 'shell32::SHChangeNotify(i 0x2000, i 0x5, w "$DESKTOP\声记.lnk", p 0)'
 SectionEnd
 
 Section "-Save desktop shortcut choice"
@@ -75,6 +80,7 @@ Section "Uninstall"
   !insertmacro wails.setShellContext
   Delete "$SMPROGRAMS\声记.lnk"
   Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
+  Delete "$INSTDIR\Shengji-brand.ico"
   Delete "$INSTDIR\sherpa\OddMinutes-sherpa.exe"
   Delete "$INSTDIR\sherpa\sherpa-onnx-c-api.dll"
   Delete "$INSTDIR\sherpa\onnxruntime.dll"
