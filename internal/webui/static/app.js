@@ -14,6 +14,7 @@ const importFFmpegMessages = {
   unusable: "FFmpeg 无法启动。请按安装指引检查路径和版本，再点击「重新检测」。",
   unknown: "暂时无法检测 FFmpeg。请确认声记仍在运行，再点击「重新检测」。",
 };
+const localSpeakerHelp = "声记本机转录的发言人需手动标注。";
 const localModelHelp = new Map([
   ["sensevoice", {
     name: "SenseVoice",
@@ -26,7 +27,7 @@ const localModelHelp = new Map([
   ["qwen3-asr", {
     name: "Qwen3-ASR 0.6B",
     scenario: "支持普通话、粤语、英语和多种方言。INT8 模型包约 838 MiB，下载后可离线转录。",
-    capabilities: "支持按片段定位回听。发言人需手动标注。",
+    capabilities: "支持按片段定位回听。",
   }],
 ]);
 let noticeTimeout;
@@ -268,6 +269,7 @@ function renderASRStatus(config) {
   const model = service?.local ? localModelHelp.get(config.asr_model)?.name || config.asr_model : config.asr_model;
   const label = service?.local ? "本机离线" : service?.name || config.asr_provider;
   state.asrNeedsModel = Boolean(service?.local && !config.asr_model_ready);
+  $("transcribe-speaker-hint").textContent = service?.local ? localSpeakerHelp : "";
   const status = $("active-asr");
   status.textContent = "转录：" + label + " · " + model;
   if (state.asrNeedsModel) status.append(" ", elem("span", "（待下载）", "asr-pending"));
@@ -584,6 +586,7 @@ function renderControls() {
   $("transcribe-button").classList.toggle("primary", !hasTranscript);
   $("transcribe-settings").hidden = !needsModel;
   $("transcribe-setup-hint").hidden = !needsModel || hasTranscript;
+  $("transcribe-speaker-hint").hidden = !hasAudio || meeting?.mode === "transcript" || pending;
   $("transcribe-settings").classList.toggle("primary", !hasTranscript);
   const empty = $("transcript").querySelector(".empty-text");
   if (empty) {
@@ -853,7 +856,7 @@ function updateKeyField(kind) {
   $(kind + "-key-help").textContent = saved ? "已保存。留空保留原密钥。" : provider === "ollama" ? "本机 Ollama 通常可留空。" : "";
 }
 
-// updateLocalModelHelp loads the storage location and availability for the selected model.
+// updateLocalModelHelp shows model capabilities and checks local availability.
 function updateLocalModelHelp() {
   clearTimeout(modelStatusTimer);
   modelStatusRequest++;
@@ -863,7 +866,7 @@ function updateLocalModelHelp() {
   if (!info) return;
   $("asr-model").value = model;
   $("asr-model-use").textContent = info.scenario;
-  $("asr-model-capabilities").textContent = info.capabilities || "支持按字词定位回听。发言人需手动标注。";
+  $("asr-model-capabilities").textContent = (info.capabilities || "支持按字词定位回听。") + localSpeakerHelp;
   const download = $("asr-model-download");
   download.textContent = "下载 " + info.name + " 模型";
   download.hidden = true;

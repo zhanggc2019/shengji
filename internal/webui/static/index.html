@@ -142,6 +142,7 @@
                   <button id="transcribe-settings" class="primary" hidden aria-describedby="transcribe-setup-hint">配置转录模型</button>
                 </div>
               </div>
+              <p id="transcribe-speaker-hint" class="field-hint" hidden></p>
               <div id="transcription-task" class="transcription-task" hidden>
                 <div class="transcription-task-head">
                   <strong id="transcription-task-title" role="status"></strong>
@@ -287,10 +288,10 @@
         <option value="qwen3-asr">Qwen3-ASR 0.6B · 多语言和方言</option>
       </select>
       <div id="asr-local-settings" hidden>
-        <label for="asr-model-dir">模型保存位置</label>
-        <input id="asr-model-dir" readonly spellcheck="false">
         <p id="asr-model-use" class="field-hint"></p>
         <p id="asr-model-capabilities" class="field-hint"></p>
+        <label for="asr-model-dir">模型保存位置</label>
+        <input id="asr-model-dir" readonly spellcheck="false">
         <button id="asr-model-download" type="button" hidden></button>
         <p id="asr-download-status" class="field-hint" role="status"></p>
         <div class="download-progress" id="asr-download-progress-wrap" hidden>

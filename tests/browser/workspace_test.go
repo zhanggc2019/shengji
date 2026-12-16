@@ -52,6 +52,9 @@ func checkSharedWorkspace(t *testing.T, page, peer pw.Page, url, providerURL str
 	must(t, role(peer.Locator("#meeting-list"), "button", fixtureMeeting).Click())
 	must(t, expect(peer.Locator("audio")).ToBeVisible())
 	must(t, expect(role(root, "button", "生成转录", true)).ToBeHidden())
+	speakerHint := page.Locator("#transcribe-speaker-hint")
+	must(t, expect(speakerHint).ToBeVisible())
+	must(t, expect(speakerHint).ToContainText("发言人需手动标注"))
 	must(t, page.Locator("#export-menu summary").Click())
 	must(t, expect(role(root, "link", "下载音频", true)).ToBeVisible())
 	must(t, expect(role(root, "button", "JSON", true)).ToBeVisible())
@@ -63,6 +66,7 @@ func checkSharedWorkspace(t *testing.T, page, peer pw.Page, url, providerURL str
 	must(t, page.Keyboard().Press("Escape"))
 	configureProviders(t, page, providerURL)
 	must(t, expect(peer.Locator("#active-asr")).ToContainText("OpenAI 兼容 · whisper-1"))
+	must(t, expect(speakerHint).ToBeHidden())
 
 	_, err := page.WaitForFunction("() => !state.busy", nil)
 	must(t, err)
