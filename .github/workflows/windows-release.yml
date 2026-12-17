@@ -72,14 +72,15 @@ jobs:
             Wails = Join-Path $goBin 'wails3.exe'
             Makensis = $nsis
           }
-          .\packaging\build.ps1 @options -Installer -Architecture amd64
-          .\packaging\build.ps1 @options -Installer -Offline -Architecture amd64
-          .\packaging\build.ps1 @options -Installer -Architecture arm64
+          .\packaging\build.ps1 @options -Installer
+          .\packaging\build.ps1 @options -Installer -Offline
       - uses: actions/upload-artifact@v7
         if: steps.version.outputs.version != ''
         with:
           name: windows-installers
-          path: bin/Shengji-*-installer.exe
+          path: |
+            bin/Shengji-amd64-installer.exe
+            bin/Shengji-amd64-offline-installer.exe
           if-no-files-found: error
           compression-level: 0
 
@@ -103,5 +104,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             installers/Shengji-amd64-installer.exe \
             installers/Shengji-amd64-offline-installer.exe \
-            installers/Shengji-arm64-installer.exe \
             --verify-tag --title "声记 v$RELEASE_VERSION" --generate-notes --latest

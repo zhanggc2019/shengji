@@ -249,7 +249,7 @@ func nativeWorker(exe string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		exe = filepath.Join(filepath.Dir(mainExe), "sherpa", "OddMinutes-sherpa.exe")
+		exe = filepath.Join(filepath.Dir(mainExe), "sherpa", "Shengji-sherpa.exe")
 	}
 	if _, err := os.Stat(exe); err != nil {
 		return "", errors.New("未找到 Sherpa-ONNX 本机组件，请安装离线版或配置 SHENGJI_SHERPA_EXE")

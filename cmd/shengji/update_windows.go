@@ -47,7 +47,7 @@ func registeredInstallDir() string {
 	if err != nil || !strings.EqualFold(filepath.Base(executable), "Shengji.exe") {
 		return ""
 	}
-	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\OddMeta\Shengji`, registry.QUERY_VALUE|registry.WOW64_64KEY)
+	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Shengji`, registry.QUERY_VALUE|registry.WOW64_64KEY)
 	if err != nil {
 		return ""
 	}

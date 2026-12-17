@@ -35,7 +35,7 @@ func TestStableVersions(t *testing.T) {
 }
 
 func TestCheckAndVerifyOfflineInstaller(t *testing.T) {
-	const repository = "oddmeta/shengji"
+	const repository = "zhanggc2019/shengji"
 	const stable = "v0.0.2"
 	const asset = "Shengji-amd64-offline-installer.exe"
 	const installerBytes = "installer fixture"

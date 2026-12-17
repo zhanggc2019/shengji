@@ -1,7 +1,7 @@
 param(
     [switch]$Installer,
     [switch]$Offline,
-    [ValidateSet('amd64', 'arm64')]
+    [ValidateSet('amd64')]
     [string]$Architecture = 'amd64',
     [string]$Version,
     [ValidatePattern('^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$')]
@@ -18,95 +18,100 @@ function Invoke-BuildTool {
     if ($LASTEXITCODE -ne 0) { throw "$Tool failed with exit code $LASTEXITCODE" }
 }
 
-$oddRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-$oddOutput = Join-Path $oddRoot 'bin'
-$oddStage = Join-Path $oddOutput "windows-$Architecture"
-$oddAssets = Join-Path $oddStage 'build'
+$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+$output = Join-Path $root 'bin'
+$stage = Join-Path $output "windows-$Architecture"
+$assets = Join-Path $stage 'build'
 if ($Version -eq '') {
-    $Version = (Get-Content -Raw -LiteralPath (Join-Path $oddRoot 'internal\buildinfo\version.txt')).Trim()
+    $Version = (Get-Content -Raw -LiteralPath (Join-Path $root 'internal\buildinfo\version.txt')).Trim()
 }
 if ($Version -cnotmatch '^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$' -or
     ($Version.Split('.') | Where-Object { [int]$_ -gt 65535 })) {
     throw 'Version must contain three Windows version numbers from 0 to 65535.'
 }
-$oddBuildInfo = 'github.com/zhanggc2019/shengji/internal/buildinfo'
-$oddLinker = "-s -w -X ${oddBuildInfo}.releaseVersion=$Version"
-$oddDesktopLinker = "$oddLinker -H windowsgui -X ${oddBuildInfo}.UpdateRepository=$UpdateRepository"
-if ($Offline) { $oddDesktopLinker += " -X ${oddBuildInfo}.OfflineInstaller=true" }
-$oddDesktop = Join-Path $oddOutput "Shengji-$Architecture.exe"
-$oddServer = Join-Path $oddOutput "Shengji-server-$Architecture.exe"
-if ($Offline -and $Architecture -ne 'amd64') { throw 'The offline installer is verified on Windows AMD64.' }
-$oddFlavor = if ($Offline) { '-offline' } else { '' }
-$oddPackage = Join-Path $oddOutput "Shengji-$Architecture$oddFlavor-installer.exe"
-$oddResource = Join-Path $oddRoot "cmd\shengji\zz_oddminutes_windows_$Architecture.syso"
-$oddIcon = Join-Path $oddRoot 'internal\webui\static\favicon.ico'
-if (Test-Path -LiteralPath $oddResource) { throw "Temporary resource already exists: $oddResource" }
-$oddPrevious = @{ CGO_ENABLED = $env:CGO_ENABLED; GOOS = $env:GOOS; GOARCH = $env:GOARCH; GOTOOLCHAIN = $env:GOTOOLCHAIN }
+$buildInfo = 'github.com/zhanggc2019/shengji/internal/buildinfo'
+$linker = "-s -w -X ${buildInfo}.releaseVersion=$Version"
+$desktopLinker = "$linker -H windowsgui -X ${buildInfo}.UpdateRepository=$UpdateRepository"
+if ($Offline) { $desktopLinker += " -X ${buildInfo}.OfflineInstaller=true" }
+$desktop = Join-Path $output "Shengji-$Architecture.exe"
+$server = Join-Path $output "Shengji-server-$Architecture.exe"
+$licensePath = Join-Path $root 'LICENSE'
+$copyright = (Get-Content -LiteralPath $licensePath -Encoding UTF8 | Where-Object { $_ -like 'Copyright (c) *' } | Select-Object -First 1)
+if (!$copyright) { throw 'Missing project copyright in LICENSE.' }
+$flavor = if ($Offline) { '-offline' } else { '' }
+$package = Join-Path $output "Shengji-$Architecture$flavor-installer.exe"
+$resource = Join-Path $root "cmd\shengji\zz_shengji_windows_$Architecture.syso"
+$icon = Join-Path $root 'internal\webui\static\favicon.ico'
+if (Test-Path -LiteralPath $resource) { throw "Temporary resource already exists: $resource" }
+$previous = @{ CGO_ENABLED = $env:CGO_ENABLED; GOOS = $env:GOOS; GOARCH = $env:GOARCH; GOTOOLCHAIN = $env:GOTOOLCHAIN }
 $env:CGO_ENABLED = '0'
 $env:GOOS = 'windows'
 $env:GOARCH = $Architecture
 $env:GOTOOLCHAIN = 'go1.27.2'
-Push-Location -LiteralPath $oddRoot
+Push-Location -LiteralPath $root
 try {
-    New-Item -ItemType Directory -Force -Path $oddOutput | Out-Null
-    Invoke-BuildTool $Wails @('update', 'build-assets', '-dir', $oddAssets, '-name', 'Shengji',
-        '-binaryname', 'Shengji', '-productname', '声记', '-productcompany', 'OddMeta',
-        '-productidentifier', 'net.oddmeta.oddminutes.go', '-productversion', $Version,
-        '-productdescription', 'Local meeting recorder', '-productcopyright', 'OddMeta')
+    New-Item -ItemType Directory -Force -Path $output | Out-Null
+    Invoke-BuildTool $Wails @('update', 'build-assets', '-dir', $assets, '-name', 'Shengji',
+        '-binaryname', 'Shengji', '-productname', '声记', '-productcompany', 'Shengji',
+        '-productidentifier', 'io.github.zhanggc2019.shengji', '-productversion', $Version,
+        '-productdescription', '声记 · 会议录音与转录', '-productcopyright', $copyright)
     # Complete the version resource so Windows Explorer displays both file and product versions.
-    $oddInfoPath = Join-Path $oddAssets 'windows\info.json'
-    $oddInfo = Get-Content -Raw -LiteralPath $oddInfoPath -Encoding UTF8 | ConvertFrom-Json
-    $oddInfo.fixed | Add-Member -NotePropertyName product_version -NotePropertyValue $Version -Force
-    $oddInfo.info.'0409' | Add-Member -NotePropertyName FileVersion -NotePropertyValue $Version -Force
-    [System.IO.File]::WriteAllText($oddInfoPath, ($oddInfo | ConvertTo-Json -Depth 6))
+    $infoPath = Join-Path $assets 'windows\info.json'
+    $info = Get-Content -Raw -LiteralPath $infoPath -Encoding UTF8 | ConvertFrom-Json
+    $info.info.'0409'.PSObject.Properties.Remove('Comments')
+    $info.fixed | Add-Member -NotePropertyName product_version -NotePropertyValue $Version -Force
+    $info.info.'0409' | Add-Member -NotePropertyName FileVersion -NotePropertyValue $Version -Force
+    [System.IO.File]::WriteAllText($infoPath, ($info | ConvertTo-Json -Depth 6))
     Invoke-BuildTool $Wails @('generate', 'syso', '-arch', $Architecture,
-        '-icon', $oddIcon,
-        '-manifest', (Join-Path $oddAssets 'windows\wails.exe.manifest'),
-        '-info', $oddInfoPath, '-out', $oddResource)
-    Invoke-BuildTool 'go' @('build', '-tags', 'production', '-trimpath', '-ldflags', $oddDesktopLinker,
-        '-o', $oddDesktop, './cmd/shengji')
-    Remove-Item -LiteralPath $oddResource
-    Invoke-BuildTool 'go' @('build', '-tags', 'production', '-trimpath', '-ldflags', $oddLinker,
-        '-o', $oddServer, './cmd/shengji-server')
-    $oddExtraDefines = @()
+        '-icon', $icon,
+        '-manifest', (Join-Path $assets 'windows\wails.exe.manifest'),
+        '-info', $infoPath, '-out', $resource)
+    Invoke-BuildTool 'go' @('build', '-tags', 'production', '-trimpath', '-ldflags', $desktopLinker,
+        '-o', $desktop, './cmd/shengji')
+    Remove-Item -LiteralPath $resource
+    Invoke-BuildTool 'go' @('build', '-tags', 'production', '-trimpath', '-ldflags', $linker,
+        '-o', $server, './cmd/shengji-server')
+    $extraDefines = @()
     if ($Offline) {
-        $oddSherpa = Join-Path $oddOutput 'sherpa'
-        New-Item -ItemType Directory -Force -Path $oddSherpa | Out-Null
+        $sherpa = Join-Path $output 'sherpa'
+        New-Item -ItemType Directory -Force -Path $sherpa | Out-Null
         $env:CGO_ENABLED = '1'
         Invoke-BuildTool 'go' @('build', '-tags', 'sherpa', '-trimpath', '-ldflags', '-s -w',
-            '-o', (Join-Path $oddSherpa 'OddMinutes-sherpa.exe'), './cmd/sherpa-asr')
+            '-o', (Join-Path $sherpa 'Shengji-sherpa.exe'), './cmd/sherpa-asr')
         $env:CGO_ENABLED = '0'
-        $oddNativeModule = go mod download -json github.com/k2-fsa/sherpa-onnx-go-windows | ConvertFrom-Json
-        if ($LASTEXITCODE -ne 0 -or !$oddNativeModule.Dir) { throw 'Sherpa-ONNX dependency was not resolved.' }
-        $oddSherpaLib = Join-Path $oddNativeModule.Dir 'lib\x86_64-pc-windows-gnu'
-        foreach ($oddDLL in @('onnxruntime.dll', 'sherpa-onnx-c-api.dll')) {
-            Copy-Item -LiteralPath (Join-Path $oddSherpaLib $oddDLL) -Destination $oddSherpa -Force
+        $nativeModule = go mod download -json github.com/k2-fsa/sherpa-onnx-go-windows | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0 -or !$nativeModule.Dir) { throw 'Sherpa-ONNX dependency was not resolved.' }
+        $sherpaLib = Join-Path $nativeModule.Dir 'lib\x86_64-pc-windows-gnu'
+        foreach ($dll in @('onnxruntime.dll', 'sherpa-onnx-c-api.dll')) {
+            Copy-Item -LiteralPath (Join-Path $sherpaLib $dll) -Destination $sherpa -Force
         }
-        Copy-Item -LiteralPath (Join-Path $oddNativeModule.Dir 'LICENSE') -Destination (Join-Path $oddSherpa 'Sherpa-ONNX-LICENSE.txt') -Force
-        foreach ($oddNotice in @('ONNX-Runtime-LICENSE.txt','ONNX-Runtime-ThirdPartyNotices.txt')) {
-            Copy-Item -LiteralPath (Join-Path $PSScriptRoot "licenses\$oddNotice") -Destination $oddSherpa -Force
+        Copy-Item -LiteralPath (Join-Path $nativeModule.Dir 'LICENSE') -Destination (Join-Path $sherpa 'Sherpa-ONNX-LICENSE.txt') -Force
+        foreach ($notice in @('ONNX-Runtime-LICENSE.txt','ONNX-Runtime-ThirdPartyNotices.txt')) {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot "licenses\$notice") -Destination $sherpa -Force
         }
-        $oddExtraDefines += "/DODDMINUTES_SHERPA=$oddSherpa"
+        $extraDefines += "/DSHENGJI_SHERPA=$sherpa"
     }
     if ($Installer) {
-        $oddNSIS = Join-Path $oddAssets 'windows\nsis'
-        Invoke-BuildTool $Wails @('generate', 'webview2bootstrapper', '-dir', $oddNSIS)
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'installer.nsi') -Destination (Join-Path $oddNSIS 'oddminutes.nsi')
-        Copy-Item -LiteralPath $oddIcon -Destination (Join-Path $oddNSIS 'oddminutes.ico')
-        Push-Location -LiteralPath $oddNSIS
+        $nsis = Join-Path $assets 'windows\nsis'
+        Invoke-BuildTool $Wails @('generate', 'webview2bootstrapper', '-dir', $nsis)
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'installer.nsi') -Destination (Join-Path $nsis 'shengji.nsi')
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'upgrade.nsh') -Destination $nsis -Force
+        Copy-Item -LiteralPath $licensePath -Destination (Join-Path $nsis 'LICENSE.txt') -Force
+        Copy-Item -LiteralPath $icon -Destination (Join-Path $nsis 'shengji.ico')
+        Push-Location -LiteralPath $nsis
         try {
-            Invoke-BuildTool $Makensis (@('/V2', '/INPUTCHARSET', 'UTF8', "/DARG_WAILS_$($Architecture.ToUpperInvariant())_BINARY=$oddDesktop",
-                "/DODDMINUTES_INSTALLER=$oddPackage") + $oddExtraDefines + @('oddminutes.nsi'))
+            Invoke-BuildTool $Makensis (@('/V2', '/INPUTCHARSET', 'UTF8', "/DARG_WAILS_$($Architecture.ToUpperInvariant())_BINARY=$desktop",
+                "/DSHENGJI_INSTALLER=$package") + $extraDefines + @('shengji.nsi'))
         } finally {
             Pop-Location
         }
-        Get-Item -LiteralPath $oddPackage
+        Get-Item -LiteralPath $package
     }
-    Get-Item -LiteralPath $oddDesktop, $oddServer | Select-Object Name, Length, FullName
+    Get-Item -LiteralPath $desktop, $server | Select-Object Name, Length, FullName
 } finally {
-    if (Test-Path -LiteralPath $oddResource) { Remove-Item -LiteralPath $oddResource }
-    foreach ($oddName in $oddPrevious.Keys) {
-        [Environment]::SetEnvironmentVariable($oddName, $oddPrevious[$oddName], 'Process')
+    if (Test-Path -LiteralPath $resource) { Remove-Item -LiteralPath $resource }
+    foreach ($name in $previous.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process')
     }
     Pop-Location
 }

@@ -2,15 +2,17 @@ Unicode true
 !define WAILS_INSTALL_SCOPE "user"
 !define REQUEST_EXECUTION_LEVEL "user"
 !define PRODUCT_EXECUTABLE "Shengji.exe"
-!define SHENGJI_INSTALL_KEY "Software\OddMeta\Shengji"
+!define SHENGJI_INSTALL_KEY "Software\Shengji"
+!define UNINST_KEY_NAME "Shengji"
 !include "wails_tools.nsh"
 !include "FileFunc.nsh"
 !include "MUI2.nsh"
 !include "Sections.nsh"
+!include "upgrade.nsh"
 
 Name "${INFO_PRODUCTNAME}"
-OutFile "${ODDMINUTES_INSTALLER}"
-InstallDir "$LOCALAPPDATA\Programs\OddMeta\Shengji"
+OutFile "${SHENGJI_INSTALLER}"
+InstallDir "$LOCALAPPDATA\Programs\Shengji"
 InstallDirRegKey HKCU "${SHENGJI_INSTALL_KEY}" "InstallDir"
 ManifestDPIAware true
 VIProductVersion "${INFO_PRODUCTVERSION}.0"
@@ -20,8 +22,8 @@ VIAddVersionKey "LegalCopyright" "${INFO_COPYRIGHT}"
 VIAddVersionKey "FileDescription" "声记 Windows 安装程序"
 VIAddVersionKey "FileVersion" "${INFO_PRODUCTVERSION}"
 VIAddVersionKey "ProductVersion" "${INFO_PRODUCTVERSION}"
-!define MUI_ICON "oddminutes.ico"
-!define MUI_UNICON "oddminutes.ico"
+!define MUI_ICON "shengji.ico"
+!define MUI_UNICON "shengji.ico"
 !define MUI_COMPONENTSPAGE_NODESC
 
 !insertmacro MUI_PAGE_DIRECTORY
@@ -40,17 +42,18 @@ Section "声记" SEC_APP
   !insertmacro wails.webview2runtime
   SetOutPath "$INSTDIR"
   !insertmacro wails.files
-  !ifdef ODDMINUTES_SHERPA
+  !ifdef SHENGJI_SHERPA
     SetOutPath "$INSTDIR\sherpa"
-    File "${ODDMINUTES_SHERPA}\OddMinutes-sherpa.exe"
-    File "${ODDMINUTES_SHERPA}\sherpa-onnx-c-api.dll"
-    File "${ODDMINUTES_SHERPA}\onnxruntime.dll"
-    File "${ODDMINUTES_SHERPA}\Sherpa-ONNX-LICENSE.txt"
-    File "${ODDMINUTES_SHERPA}\ONNX-Runtime-LICENSE.txt"
-    File "${ODDMINUTES_SHERPA}\ONNX-Runtime-ThirdPartyNotices.txt"
+    File "${SHENGJI_SHERPA}\Shengji-sherpa.exe"
+    File "${SHENGJI_SHERPA}\sherpa-onnx-c-api.dll"
+    File "${SHENGJI_SHERPA}\onnxruntime.dll"
+    File "${SHENGJI_SHERPA}\Sherpa-ONNX-LICENSE.txt"
+    File "${SHENGJI_SHERPA}\ONNX-Runtime-LICENSE.txt"
+    File "${SHENGJI_SHERPA}\ONNX-Runtime-ThirdPartyNotices.txt"
     SetOutPath "$INSTDIR"
   !endif
-  File /oname=Shengji-brand.ico "oddminutes.ico"
+  File "LICENSE.txt"
+  File /oname=Shengji-brand.ico "shengji.ico"
   CreateShortcut "$SMPROGRAMS\声记.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}" "" "$INSTDIR\Shengji-brand.ico" 0
   ; Refresh this application's shell entries without clearing other applications' icons.
   System::Call 'shell32::SHChangeNotify(i 0x2000, i 0x5, w "$INSTDIR\${PRODUCT_EXECUTABLE}", p 0)'
@@ -65,10 +68,15 @@ Section "$(DesktopShortcutLabel)" SEC_DESKTOP_SHORTCUT
 SectionEnd
 
 Section "-Save desktop shortcut choice"
+  Call FinishUpgrade
   ${If} ${SectionIsSelected} ${SEC_DESKTOP_SHORTCUT}
     WriteRegDWORD HKCU "${SHENGJI_INSTALL_KEY}" "DesktopShortcut" 1
   ${Else}
     ReadRegDWORD $0 HKCU "${SHENGJI_INSTALL_KEY}" "DesktopShortcut"
+    ${If} ${Errors}
+      StrCpy $0 $PreviousShortcut
+      ClearErrors
+    ${EndIf}
     ${If} $0 == 1
       Delete "$DESKTOP\声记.lnk"
     ${EndIf}
@@ -81,7 +89,8 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\声记.lnk"
   Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
   Delete "$INSTDIR\Shengji-brand.ico"
-  Delete "$INSTDIR\sherpa\OddMinutes-sherpa.exe"
+  Delete "$INSTDIR\LICENSE.txt"
+  Delete "$INSTDIR\sherpa\Shengji-sherpa.exe"
   Delete "$INSTDIR\sherpa\sherpa-onnx-c-api.dll"
   Delete "$INSTDIR\sherpa\onnxruntime.dll"
   Delete "$INSTDIR\sherpa\Sherpa-ONNX-LICENSE.txt"
@@ -106,7 +115,12 @@ SectionEnd
 Function .onInit
   !insertmacro wails.checkArchitecture
   SetRegView 64
+  Call ReadPreviousInstall
+  ClearErrors
   ReadRegDWORD $0 HKCU "${SHENGJI_INSTALL_KEY}" "DesktopShortcut"
+  ${If} ${Errors}
+    StrCpy $0 $PreviousShortcut
+  ${EndIf}
   ${If} $0 == 0
     !insertmacro UnselectSection ${SEC_DESKTOP_SHORTCUT}
   ${EndIf}

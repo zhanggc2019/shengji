@@ -44,7 +44,7 @@ func newDesktopSession(dataDir string) (*desktopSession, error) {
 			AdditionalBrowserArgs: webviewTestArguments(),
 		},
 		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID: fmt.Sprintf("net.oddmeta.shengji.%x", key[:16]),
+			UniqueID: fmt.Sprintf("io.github.zhanggc2019.shengji.%x", key[:16]),
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
 				session.showWindow()
 			},
