@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/online.css">
   <script src="/library.js" defer></script>
   <script src="/online.js" defer></script>
+  <script src="/shortcuts.js" defer></script>
   <script src="/templates.js" defer></script>
   <script src="/companion.js" defer></script>
   <script src="/app.js" defer></script>
@@ -74,6 +75,16 @@
         <span class="location-name">会议工作台</span>
       </div>
       <div class="topbar-actions">
+        <div id="quick-live" role="group" aria-label="快速开始实时转录" hidden>
+          <button id="quick-live-start" type="button" class="primary" disabled>
+            <svg class="icon" aria-hidden="true"><use href="#icon-wave"/></svg>实时转录<kbd aria-hidden="true" hidden></kbd>
+          </button>
+          <select id="quick-source" aria-label="实时转录收音方式" title="选择实时转录的收音方式">
+            <option value="both">线上双路</option>
+            <option value="mic">仅麦克风</option>
+            <option value="system">仅系统</option>
+          </select>
+        </div>
         <span class="visually-hidden" id="recording-announcement" role="status"></span>
         <button id="recording-badge" type="button" title="查看录音会议" hidden>
           <span id="recording-label"></span><span class="clock" id="recording-clock" aria-hidden="true"></span>
@@ -111,6 +122,7 @@
           </summary>
           <div class="meeting-menu-panel">
             <button type="button" id="help-button">使用帮助</button>
+            <button type="button" data-shortcuts>快捷键管理</button>
             <button type="button" id="about-button">关于与更新<span id="help-update" hidden>有新版</span></button>
             <a class="button" data-app-link="github_url" target="_blank" rel="noopener noreferrer" hidden>GitHub 项目</a>
           </div>
@@ -128,7 +140,7 @@
           <div class="empty-intro">
             <div class="empty-mark" aria-hidden="true"><img src="/brand.svg" alt=""></div>
             <h1 id="empty-title">暂无会议</h1>
-            <p>录一场新的会议，或导入已有音视频开始转录。</p>
+            <p>点击顶部「实时转录」边录边看字幕，或导入已有音视频。</p>
             <div class="compact empty-actions" role="group" aria-label="记录下一场会议">
               <button id="empty-new" class="primary"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>新建记录</button>
               <button id="empty-import"><svg class="icon" aria-hidden="true"><use href="#icon-import"/></svg>导入音视频</button>
@@ -177,15 +189,28 @@
               <p id="audio-error" class="field-hint danger" hidden></p>
               <div id="audio-options">
                 <div class="source-row">
-                  <div class="source-choices" role="radiogroup" aria-label="收音方式">
-                    <label><input type="radio" name="source" value="both" id="system-audio" checked>线上双路</label>
-                    <label><input type="radio" name="source" value="mic">仅麦克风</label>
-                    <label><input type="radio" name="source" value="system">仅系统</label>
-                  </div>
+                  <strong id="source-heading">收音方式</strong>
                   <div class="compact">
                     <button type="button" class="quiet" id="refresh-devices">刷新设备</button>
                     <button type="button" id="test-audio"><svg class="icon" aria-hidden="true"><use href="#icon-wave"/></svg><span>检查声音</span></button>
                   </div>
+                </div>
+                <div class="source-choices" role="radiogroup" aria-labelledby="source-heading">
+                  <label>
+                    <input type="radio" name="source" value="both" id="system-audio" checked aria-labelledby="source-both" aria-describedby="source-both-detail">
+                    <strong id="source-both">线上双路</strong>
+                    <span id="source-both-detail">同时录麦克风和电脑声音<small>腾讯会议、飞书、钉钉、Zoom</small></span>
+                  </label>
+                  <label>
+                    <input type="radio" name="source" value="mic" aria-labelledby="source-mic" aria-describedby="source-mic-detail">
+                    <strong id="source-mic">仅麦克风</strong>
+                    <span id="source-mic-detail">录下你和身边人的声音<small>线下会议、面对面访谈</small></span>
+                  </label>
+                  <label>
+                    <input type="radio" name="source" value="system" aria-labelledby="source-system" aria-describedby="source-system-detail">
+                    <strong id="source-system">仅系统</strong>
+                    <span id="source-system-detail">只录电脑播放的声音<small>听网课、看直播</small></span>
+                  </label>
                 </div>
                 <div class="device-grid">
                   <div id="mic-field">
@@ -210,6 +235,7 @@
                 <button id="mic-toggle" title="只控制声记的本地收音，不影响会议软件">关闭本地收音</button>
                 <button id="mark-now"><svg class="icon" aria-hidden="true"><use href="#icon-flag"/></svg>标重点</button>
                 <button id="float-button"><svg class="icon" aria-hidden="true"><use href="#icon-float"/></svg>悬浮窗</button>
+                <span class="field-hint" id="recording-plan"></span>
               </div>
               <div id="meters" hidden>
                 <label>麦克风 <meter id="mic-meter" min="0" max="1" value="0"></meter></label>
@@ -256,15 +282,21 @@
           </div>
           <div class="document">
             <section id="captions" aria-label="本机实时字幕" hidden>
-              <header><strong>实时字幕</strong><span class="field-hint">本机预览 · 完整原文请在会后转录</span></header>
+              <header><strong>实时字幕</strong><button type="button" class="quiet" id="live-review">查看已保存初稿</button></header>
               <div id="caption-lines"></div><p class="field-hint" id="caption-status" role="status"></p>
             </section>
             <section id="markers" hidden aria-label="会议重点">
               <div id="mark-list"></div>
             </section>
+            <div id="job-control" class="compact" hidden>
+              <span class="field-hint" id="job-hint"></span>
+              <button type="button" id="cancel-job" class="quiet">取消任务</button>
+            </div>
             <section id="transcript-panel" class="panel" role="tabpanel" aria-labelledby="transcript-tab" tabindex="0">
               <div class="transcript-info">
                 <p id="transcribe-status" role="status"></p>
+                <p id="draft-status" role="status" hidden></p>
+                <button id="draft-review" type="button" class="quiet" hidden>查看实时初稿</button>
                 <label class="checkbox" id="diarize-option" hidden><input type="checkbox" id="diarize">离线区分发言人</label>
                 <button id="speaker-setup" class="quiet" hidden>配置 CAM++</button>
                 <button id="show-echo" class="quiet" hidden></button>
@@ -275,6 +307,7 @@
                   <p id="transcription-source" class="field-hint"></p>
                   <p id="transcription-metrics" class="field-hint"></p>
                   <ul id="transcription-runs" hidden></ul>
+                  <button type="button" id="restore-transcript" class="quiet" hidden>恢复上一版原文和纪要</button>
                 </details>
               </div>
               <div id="transcription-task" class="transcription-task" hidden>
@@ -284,7 +317,6 @@
                 </div>
                 <progress id="transcription-task-progress" max="100" aria-label="转录进度"></progress>
                 <p id="transcription-task-detail" class="transcription-task-detail"></p>
-                <p class="field-hint">可以切换到其他会议，转录会在后台继续。</p>
               </div>
               <p id="transcribe-setup-hint" class="field-hint" hidden>请先在模型设置下载本机转录模型。</p>
               <div id="transcript"></div>
@@ -366,11 +398,52 @@
       <div class="dialog-actions"><button type="button" data-close>取消</button><button class="primary">保存</button></div>
     </form>
   </dialog>
+  <dialog id="quick-live-dialog" aria-labelledby="quick-live-heading" aria-describedby="quick-live-description">
+    <h2 id="quick-live-heading">准备实时转录</h2>
+    <p id="quick-live-description">首次使用需下载 SenseVoice。实时初稿自动保存在本机，可在「模型设置」开启会后自动转录和纪要。</p>
+    <p id="quick-live-status" class="field-hint" role="status"></p>
+    <div class="dialog-actions">
+      <button type="button" data-close>关闭</button>
+      <button type="button" class="primary" id="quick-live-download">下载 SenseVoice</button>
+      <button type="button" class="primary" id="quick-live-ready" hidden>开始实时转录</button>
+    </div>
+  </dialog>
+  <dialog id="shortcut-dialog" aria-labelledby="shortcut-heading">
+    <form id="shortcut-form">
+      <h2 id="shortcut-heading">快捷键管理</h2>
+      <div class="shortcut-heading">
+        <strong>实时转录</strong>
+        <button type="button" class="quiet" id="shortcut-reset">恢复默认</button>
+      </div>
+      <div class="shortcut-keys" role="group" aria-label="实时转录组合键">
+        <select id="shortcut-modifiers" aria-label="修饰键">
+          <option>Ctrl+Alt</option><option>Ctrl+Shift</option><option>Alt+Shift</option><option>Ctrl+Alt+Shift</option>
+        </select>
+        <span aria-hidden="true">+</span>
+        <select id="shortcut-key" aria-label="主键"></select>
+      </div>
+      <p class="field-hint">直接按下新的组合键，或从上方选择。支持字母、数字和 F1–F11。</p>
+      <label for="shortcut-scope">生效范围</label>
+      <select id="shortcut-scope">
+        <option value="global">全局（在托盘运行时也可用）</option>
+        <option value="window">仅声记窗口内</option>
+        <option value="off">关闭快捷键</option>
+      </select>
+      <p id="shortcut-info" class="field-hint" role="status"></p>
+      <p id="shortcut-error" role="alert" class="dialog-error" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" data-close>取消</button>
+        <button class="primary" id="shortcut-save">保存</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="help-dialog" aria-labelledby="help-heading">
     <h2 id="help-heading">使用帮助</h2>
     <ol class="help-steps">
-      <li><strong>录前检查</strong>。新建记录后选择线上双路、仅麦克风或仅系统，点击「检查声音」查看电平。系统声音可能包含通知和其他应用。</li>
-      <li><strong>会中标记</strong>。在录音页或悬浮窗点击「标重点」，会后点标记即可回听。实时字幕需安装 SenseVoice，预览文字不会存为原文。</li>
+      <li><strong>实时转录</strong>。选好顶部收音方式，点击「实时转录」即可自动新建记录并开始录音和保存字幕。<span id="quick-live-scope"></span>可在「快捷键管理」中更改。</li>
+      <li><strong>录前检查</strong>。线上开会选「线上双路」，现场开会选「仅麦克风」，录网课或直播选「仅系统」。点击「检查声音」查看电平。系统声音可能包含通知和其他应用。</li>
+      <li><strong>会中标记</strong>。在录音页、悬浮窗或 Windows 托盘菜单标记重点，点击标记即可回听。托盘也能暂停、继续和停止保存。</li>
+      <li><strong>会后处理</strong>。SenseVoice 实时初稿会自动保存。可在「模型设置」开启自动转录和纪要。异常退出后，重启可恢复已写入的音频和初稿。</li>
       <li><strong>生成转录</strong>。选择本机模型可按双路来源转录。下载 CAM++ 后，还可勾选「离线区分发言人」。点击编辑可修改姓名或合并发言人。</li>
       <li><strong>回听与导出</strong>。点击时间戳回听对应片段。支持逐词回听时，按 Tab 进入该段，用左右方向键选词，按回车播放。通过「导出」保存音频或文字。</li>
     </ol>
@@ -446,7 +519,7 @@
       <div id="import-title-field" class="import-field">
         <label for="import-title">记录名称</label><input id="import-title" maxlength="255" placeholder="默认为文件名">
       </div>
-      <label class="checkbox"><input type="checkbox" id="import-auto-transcribe" aria-describedby="import-transcription-hint"> 导入后自动转录</label>
+      <label class="checkbox"><input type="checkbox" id="import-auto-transcribe" aria-describedby="import-transcription-hint" checked> 导入后自动转录</label>
       <p id="import-transcription-hint" class="field-hint" hidden>配置本机转录模型后即可使用。</p>
       <div class="dialog-actions"><button id="import-close" type="button" data-close>取消</button><button id="import-submit" class="primary" disabled>导入</button></div>
     </form>
@@ -460,6 +533,15 @@
       <p id="speaker-edit-help" class="field-hint">选已有姓名并勾选同步重命名，可合并发言人。编辑后请核对已有纪要。</p>
       <div class="dialog-actions"><button type="button" data-close>取消</button><button class="primary">保存</button></div>
     </form>
+  </dialog>
+  <dialog id="draft-dialog" aria-labelledby="draft-heading">
+    <h2 id="draft-heading">实时初稿</h2>
+    <p class="field-hint" id="draft-hint"></p>
+    <div id="draft-lines" tabindex="0" aria-label="已保存的字幕"></div>
+    <div class="dialog-actions">
+      <button type="button" id="refresh-draft">刷新初稿</button>
+      <button type="button" data-close>关闭</button>
+    </div>
   </dialog>
   <dialog id="settings-dialog" aria-labelledby="settings-heading">
     <form id="settings-form">
@@ -477,6 +559,13 @@
         <label class="checkbox"><input type="checkbox" id="settings-watch">开会与散会提醒</label>
         <p class="field-hint">在本机检测部分会议软件的麦克风使用状态。只提示，录音和保存由你确认。</p>
       </div>
+      <label for="after-recording">会后自动处理</label>
+      <select id="after-recording" name="after_recording" aria-describedby="after-recording-hint">
+        <option value="">仅保存录音和已有初稿</option>
+        <option value="transcribe">自动生成正式原文</option>
+        <option value="summary">生成正式原文后自动生成 AI 纪要</option>
+      </select>
+      <p class="field-hint" id="after-recording-hint"></p>
       <label for="asr-provider">转录服务</label><select id="asr-provider" name="asr_provider"></select>
       <label id="asr-url-label" for="asr-url">转录服务地址</label><input id="asr-url" name="asr_url" type="url" required>
       <label id="asr-model-label" for="asr-model">转录模型</label><input id="asr-model" name="asr_model" required>
@@ -502,7 +591,7 @@
         <p class="field-hint">Windows 可通过声记离线安装包取得本机转录组件。</p>
         <section id="speaker-settings">
           <strong>离线区分发言人</strong>
-          <p class="field-hint">CAM++ 与语音检测模型共约 29 MiB。仅在本次会议内区分声音，重叠发言可能分错。</p>
+          <p class="field-hint">CAM++ 和语音检测模型共约 29 MiB。下载一次，整个会议库共用。每场会议独立区分发言人，不跨会议识别身份。</p>
           <div class="compact">
             <button type="button" id="speaker-download">下载 CAM++</button>
             <span id="speaker-status" role="status" class="field-hint"></span>
@@ -534,7 +623,7 @@
       </fieldset>
       <p id="credentials-notice" class="field-hint" hidden>请在运行声记的电脑上打开本机工作台填写 API Key。</p>
       </div>
-      <div class="dialog-actions"><button type="button" data-close>取消</button><button class="primary">保存</button></div>
+      <div class="dialog-actions"><button type="button" data-shortcuts class="quiet">快捷键管理</button><button type="button" data-close>取消</button><button class="primary">保存</button></div>
     </form>
   </dialog>
 </body>

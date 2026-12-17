@@ -24,7 +24,7 @@ import (
 )
 
 // Desktop opens the application window until the user exits.
-type Desktop func(context.Context, string, []byte) error
+type Desktop func(context.Context, string, []byte, *minutes.App) error
 
 // Options selects the command's listener and optional desktop lifecycle.
 type Options struct {
@@ -135,7 +135,7 @@ func run(options Options) error {
 	}
 	if ui == nil {
 		<-ctx.Done()
-	} else if err = ui(ctx, address, icon); err != nil {
+	} else if err = ui(ctx, address, icon, app); err != nil {
 		return err
 	}
 	shutdown, stop := context.WithTimeout(context.Background(), 5*time.Second)

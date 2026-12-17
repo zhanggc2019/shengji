@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"encoding/json"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,202 @@ import (
 
 	pw "github.com/mxschmitt/playwright-go"
 )
+
+// TestQuickLiveShortcut intercepts capture and download requests so no microphone or model is needed.
+func TestQuickLiveShortcut(t *testing.T) {
+	if *binaryPath == "" {
+		t.Skip("use -args -binary <path> to enable browser acceptance")
+	}
+	binary, err := filepath.Abs(*binaryPath)
+	must(t, err)
+	url, _ := startApp(t, binary, false)
+	_, edge := launchEdge(t)
+	page, err := edge.NewPage()
+	must(t, err)
+	_, err = page.Goto(url)
+	must(t, err)
+	start := page.Locator("#quick-live-start")
+	must(t, expect(start).ToBeEnabled())
+	must(t, expect(start).ToHaveAttribute("aria-keyshortcuts", "Control+Alt+R"))
+	selectValue(t, page.Locator("#quick-source"), "mic")
+	var attempts atomic.Int32
+	var installed atomic.Bool
+	var result atomic.Value
+	must(t, page.Route("**/api/audio/live", func(route pw.Route) {
+		attempts.Add(1)
+		if payload, err := route.Request().PostData(); err != nil || !strings.Contains(payload, `"system_audio":false`) {
+			t.Errorf("unexpected recording source: %s, %v", payload, err)
+		}
+		status, body := http.StatusConflict, `{"code":"sensevoice_required","error":"需要 SenseVoice"}`
+		if installed.Load() {
+			status, body = http.StatusCreated, result.Load().(string)
+		}
+		if err := route.Fulfill(pw.RouteFulfillOptions{ContentType: pw.String("application/json"), Status: pw.Int(status), Body: body}); err != nil {
+			t.Errorf("quick start: %v", err)
+		}
+	}))
+	must(t, page.Route("**/api/asr/models/sensevoice", func(route pw.Route) {
+		body := `{"state":"missing"}`
+		if route.Request().Method() == http.MethodPost {
+			installed.Store(true)
+			body = `{"state":"ready"}`
+		}
+		if err := route.Fulfill(pw.RouteFulfillOptions{ContentType: pw.String("application/json"), Body: body}); err != nil {
+			t.Errorf("model setup: %v", err)
+		}
+	}))
+	const shortcut = "Control+Alt+r"
+	must(t, page.Keyboard().Press(shortcut))
+	dialog := page.Locator("#quick-live-dialog")
+	must(t, expect(dialog).ToBeVisible())
+	must(t, expect(page.Locator("#meeting-dialog")).ToBeHidden())
+	must(t, page.Keyboard().Press(shortcut))
+	response := request(t, http.MethodPost, url+"/api/meetings", map[string]string{"title": "实时转录测试"}, http.StatusCreated)
+	var meeting struct{ ID string }
+	must(t, json.NewDecoder(response.Body).Decode(&meeting))
+	must(t, response.Body.Close())
+	result.Store(`{"meeting_id":"` + meeting.ID + `"}`)
+	must(t, page.Locator("#quick-live-download").Click())
+	must(t, expect(page.Locator("#quick-live-ready")).ToBeVisible())
+	if attempts.Load() != 1 {
+		t.Fatal("model setup or modal shortcut unexpectedly started recording")
+	}
+	must(t, page.Locator("#quick-live-ready").Click())
+	must(t, expect(page.Locator("#title")).ToHaveText("实时转录测试"))
+	must(t, expect(role(page.Locator(".source-choices"), "radio", "仅麦克风", true)).ToBeChecked())
+	must(t, start.Click())
+	_, err = page.WaitForFunction("() => !state.busy", nil)
+	must(t, err)
+	if attempts.Load() != 3 {
+		t.Fatalf("expected one attempt per action, got %d", attempts.Load())
+	}
+}
+
+// TestLiveDraftReview checks recovery labels, timestamp navigation and the saved copy after refinement.
+func TestLiveDraftReview(t *testing.T) {
+	if *binaryPath == "" {
+		t.Skip("use -args -binary <path> to enable browser acceptance")
+	}
+	binary, err := filepath.Abs(*binaryPath)
+	must(t, err)
+	url, _ := startApp(t, binary, false)
+	response := request(t, http.MethodPost, url+"/api/meetings", map[string]string{"title": "初稿校对"}, 201)
+	var m map[string]any
+	must(t, json.NewDecoder(response.Body).Decode(&m))
+	must(t, response.Body.Close())
+	m["has_audio"], m["duration"], m["recording"] = true, 2, "recovered"
+	m["live_count"], m["live_incomplete"] = 1, true
+	line := map[string]any{"source": "system", "speaker": "远端", "start": 1, "end": 1.8, "text": "上一版原文"}
+	m["segments"] = []any{line}
+	draft, err := json.Marshal(m)
+	must(t, err)
+	archive, err := json.Marshal(m["segments"])
+	must(t, err)
+	m["segments"] = []any{map[string]any{"start": 1, "end": 1.8, "text": "正式转录结果"}}
+	m["transcription_source"] = map[string]any{"label": "Paraformer"}
+	m["restore_job"] = 1
+	final, err := json.Marshal(m)
+	must(t, err)
+	_, edge := launchEdge(t)
+	page, err := edge.NewPage()
+	must(t, err)
+	var refined atomic.Bool
+	pattern := "**/api/meetings/" + m["id"].(string)
+	must(t, page.Route(pattern, func(route pw.Route) {
+		body := draft
+		if refined.Load() {
+			body = final
+		}
+		if err := route.Fulfill(pw.RouteFulfillOptions{ContentType: pw.String("application/json"), Body: body}); err != nil {
+			t.Error(err)
+		}
+	}))
+	must(t, page.Route(pattern+"/audio", func(route pw.Route) {
+		if err := route.Fulfill(pw.RouteFulfillOptions{ContentType: pw.String("audio/wav"), Body: audioFixture().Buffer}); err != nil {
+			t.Error(err)
+		}
+	}))
+	must(t, page.Route(pattern+"/live-draft", func(route pw.Route) {
+		if err := route.Fulfill(pw.RouteFulfillOptions{ContentType: pw.String("application/json"), Body: archive}); err != nil {
+			t.Error(err)
+		}
+	}))
+	_, err = page.Goto(url)
+	must(t, err)
+	must(t, expect(page.Locator("#draft-status")).ToContainText("实时初稿 · 已保存 1 段"))
+	must(t, expect(page.Locator("#draft-status")).ToContainText("字幕可能不完整"))
+	must(t, expect(page.Locator("#transcript")).ToContainText("上一版原文"))
+	refined.Store(true)
+	_, err = page.Reload()
+	must(t, err)
+	must(t, expect(page.Locator("#transcript")).ToContainText("正式转录结果"))
+	must(t, page.Locator("#draft-review").Click())
+	must(t, expect(page.Locator("#draft-lines")).ToContainText("远端　上一版原文"))
+	must(t, page.Locator("#draft-lines button").Click())
+	must(t, expect(page.Locator("#draft-dialog")).ToBeHidden())
+	_, err = page.WaitForFunction("() => document.querySelector('#audio-player').currentTime >= 1", nil)
+	must(t, err)
+	must(t, page.Locator("#transcription-history summary").Click())
+	must(t, page.Locator("#restore-transcript").Click())
+	must(t, expect(page.Locator("#confirm-action")).ToHaveText("确认恢复"))
+}
+
+// TestShortcutManagement changes the browser shortcut without opening the microphone or downloading a model.
+func TestShortcutManagement(t *testing.T) {
+	if *binaryPath == "" {
+		t.Skip("use -args -binary <path> to enable browser acceptance")
+	}
+	binary, err := filepath.Abs(*binaryPath)
+	must(t, err)
+	url, _ := startApp(t, binary, false)
+	_, edge := launchEdge(t)
+	page, err := edge.NewPage()
+	must(t, err)
+	var calls atomic.Int32
+	must(t, page.Route("**/api/audio/live", func(route pw.Route) {
+		calls.Add(1)
+		if err := route.Fulfill(pw.RouteFulfillOptions{Status: pw.Int(409), ContentType: pw.String("application/json"), Body: `{"error":"测试快捷键"}`}); err != nil {
+			t.Errorf("shortcut fixture: %v", err)
+		}
+	}))
+	_, err = page.Goto(url)
+	must(t, err)
+	start, dialog := page.Locator("#quick-live-start"), page.Locator("#shortcut-dialog")
+	settings := openSettings(t, page)
+	must(t, role(settings, "button", "快捷键管理", true).Click())
+	must(t, expect(dialog).ToBeVisible())
+	must(t, page.Keyboard().Press("Control+Alt+k"))
+	must(t, expect(dialog.GetByLabel("主键")).ToHaveValue("K"))
+	must(t, page.Locator("#shortcut-save").Click())
+	must(t, expect(settings).ToBeVisible())
+	must(t, role(settings, "button", "取消", true).Click())
+	must(t, expect(start).ToHaveAttribute("aria-keyshortcuts", "Control+Alt+K"))
+	_, err = page.Reload()
+	must(t, err)
+	must(t, expect(start).ToBeEnabled())
+	must(t, expect(start).ToContainText("Ctrl+Alt+K"))
+	must(t, page.Keyboard().Press("Control+Alt+r"))
+	must(t, page.Keyboard().Press("Control+Alt+k"))
+	must(t, expect(page.Locator("#notice")).ToHaveText("测试快捷键"))
+	if calls.Load() != 1 {
+		t.Fatalf("expected exactly one call after rebinding, got %d", calls.Load())
+	}
+	menu := page.Locator("#help-menu")
+	must(t, menu.Locator("summary").Click())
+	must(t, role(menu, "button", "快捷键管理", true).Click())
+	selectValue(t, dialog.GetByLabel("生效范围"), "off")
+	must(t, page.Locator("#shortcut-save").Click())
+	must(t, expect(start.Locator("kbd")).ToBeHidden())
+	must(t, page.Keyboard().Press("Control+Alt+k"))
+	must(t, menu.Locator("summary").Click())
+	must(t, role(menu, "button", "快捷键管理", true).Click())
+	must(t, page.Locator("#shortcut-reset").Click())
+	must(t, page.Locator("#shortcut-save").Click())
+	must(t, expect(start).ToHaveAttribute("aria-keyshortcuts", "Control+Alt+R"))
+	if calls.Load() != 1 {
+		t.Fatal("disabled shortcut triggered recording")
+	}
+}
 
 // TestHelpAndUpdates verifies the help menu and release notices with deterministic update responses.
 func TestHelpAndUpdates(t *testing.T) {

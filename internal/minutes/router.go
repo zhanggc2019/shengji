@@ -55,6 +55,7 @@ func registerAPI(api *gin.RouterGroup, a *App) {
 	api.PATCH("/settings/meeting-watch", gin.WrapF(a.setMeetingWatch))
 	api.GET("/audio/devices", gin.WrapF(a.audioDevices))
 	api.POST("/audio/check", gin.WrapF(a.checkAudio))
+	api.POST("/audio/live", gin.WrapF(a.quickLive))
 	api.GET("/summary/templates", gin.WrapF(a.listTemplates))
 	api.POST("/summary/templates", gin.WrapF(a.saveTemplate))
 	api.PUT("/summary/templates/:id", setPathValues, gin.WrapF(a.saveTemplate))
@@ -71,12 +72,15 @@ func registerAPI(api *gin.RouterGroup, a *App) {
 	meeting.PUT("/group", gin.WrapF(a.moveMeeting))
 	meeting.POST("/record/:action", gin.WrapF(a.record))
 	meeting.POST("/jobs/:kind", gin.WrapF(a.enqueue))
+	meeting.DELETE("/jobs/:job", gin.WrapF(a.cancelJob))
+	meeting.POST("/restore-transcript/:job", gin.WrapF(a.restoreTranscript))
 	meeting.PATCH("/segments/:index", gin.WrapF(a.editSegment))
 	meeting.POST("/undo-edit", gin.WrapF(a.undoEdit))
 	meeting.POST("/marks", gin.WrapF(a.mark))
 	meeting.PATCH("/marks/:mark", setPathValues, gin.WrapF(a.mark))
 	meeting.DELETE("/marks/:mark", setPathValues, gin.WrapF(a.mark))
 	meeting.Match(read, "/audio", gin.WrapF(a.audio))
+	meeting.Match(read, "/live-draft", gin.WrapF(a.liveDraft))
 	meeting.Match(read, "/export", gin.WrapF(a.export))
 }
 

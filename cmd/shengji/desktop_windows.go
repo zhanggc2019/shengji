@@ -15,17 +15,18 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/w32"
-	"github.com/zhanggc2019/shengji/internal/buildinfo"
+	"github.com/zhanggc2019/shengji/internal/minutes"
 	"golang.org/x/sys/windows"
 )
 
 type desktopSession struct {
-	app      *application.App
-	window   atomic.Pointer[application.WebviewWindow]
-	updater  desktopUpdater
-	watch    desktopWatch
-	captions captionWindow
-	origin   string
+	app       *application.App
+	window    atomic.Pointer[application.WebviewWindow]
+	updater   desktopUpdater
+	watch     desktopWatch
+	captions  captionWindow
+	shortcuts desktopShortcuts
+	origin    string
 }
 
 // newDesktopSession registers reactivation before opening the listener or SQLite library.
@@ -36,6 +37,7 @@ func newDesktopSession(dataDir string) (*desktopSession, error) {
 	}
 	key := sha256.Sum256([]byte(strings.ToLower(root)))
 	session := &desktopSession{}
+	session.shortcuts.path = filepath.Join(root, "shortcuts.json")
 	session.app = application.New(application.Options{
 		Name: "声记", Description: "本地会议录音与纪要",
 		RawMessageHandler: session.handleDesktopMessage,
@@ -80,6 +82,10 @@ func (session *desktopSession) handleDesktopMessage(window application.Window, m
 		if overlay := session.captions.window.Load(); overlay != nil && window == overlay {
 			session.handleCaptionMessage(overlay, message)
 		}
+		return
+	}
+	if action, ok := strings.CutPrefix(message, "shengji:shortcut:"); ok {
+		session.handleShortcut(action)
 		return
 	}
 	switch message {
@@ -140,6 +146,14 @@ func (session *desktopSession) showWindow() {
 	}
 }
 
+// openLive brings the main workspace into view before requesting the same action as its live button.
+func (session *desktopSession) openLive() {
+	session.showWindow()
+	if window := session.window.Load(); window != nil {
+		window.ExecJS(fmt.Sprintf(`if (location.origin === %q && typeof triggerQuickLive === "function") triggerQuickLive();`, session.origin))
+	}
+}
+
 // applyWindowIcons sets both sizes because Windows can choose either icon for the taskbar.
 func applyWindowIcons(window *application.WebviewWindow, small, large w32.HICON) {
 	hwnd := w32.HWND(uintptr(window.NativeWindow()))
@@ -155,7 +169,7 @@ func applyWindowIcons(window *application.WebviewWindow, small, large w32.HICON)
 }
 
 // run keeps the shared local server alive while the native window is hidden.
-func (session *desktopSession) run(ctx context.Context, address string, icon []byte) error {
+func (session *desktopSession) run(ctx context.Context, address string, icon []byte, library *minutes.App) error {
 	app := session.app
 	var small, large w32.HICON
 	if len(icon) > 0 {
@@ -181,6 +195,7 @@ func (session *desktopSession) run(ctx context.Context, address string, icon []b
 	session.updater.view = updateView{CanInstall: session.updater.directory != "", Phase: "idle"}
 	// Wails populates the DPI-adjusted screen work areas before this event.
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		session.shortcuts.start(app.GlobalShortcut, session.openLive)
 		window := app.Window.NewWithOptions(desktopWindowOptions(address, app.Screen.GetPrimary()))
 		window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 			e.Cancel()
@@ -206,19 +221,7 @@ func (session *desktopSession) run(ctx context.Context, address string, icon []b
 		tray.SetIcon(icon)
 	}
 	tray.SetTooltip("声记")
-	menu := app.NewMenu()
-	menu.Add("显示主窗口").OnClick(func(*application.Context) { session.showWindow() })
-	menu.Add("在浏览器中打开").OnClick(func(*application.Context) { _ = app.Browser.OpenURL(address) })
-	menu.Add("检查更新 · v" + buildinfo.Version()).OnClick(func(*application.Context) {
-		session.showWindow()
-		if window := session.window.Load(); window != nil {
-			window.ExecJS(fmt.Sprintf(`if (location.origin === %q && typeof openUpdateDialog === "function") openUpdateDialog(true);`, session.origin))
-		}
-	})
-	menu.AddSeparator()
-	menu.Add("退出声记").OnClick(func(*application.Context) { app.Quit() })
-	tray.SetMenu(menu)
-	tray.OnClick(session.showWindow)
+	session.setupRecorderTray(desktopCtx, tray, library)
 	done := make(chan struct{})
 	defer close(done)
 	go func() {

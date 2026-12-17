@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	sherpa "github.com/k2-fsa/sherpa-onnx-go-windows"
 )
 
 // TestNativePCMBlocks verifies that long recordings use the bounded streaming path.
@@ -77,6 +79,43 @@ func TestQuietTrackOffsets(t *testing.T) {
 	}
 	if len(starts) != 2 || starts[0] != pcmRate-1920 || starts[1] != 4*pcmRate-1920 {
 		t.Fatal(starts)
+	}
+}
+
+// TestImportedPauseOffsets keeps a quiet interval intact even across the old 25-second boundary.
+func TestImportedPauseOffsets(t *testing.T) {
+	for _, rate := range []int{8000, 16000, 44100, 48000} {
+		audio := &audioInput{count: 29 * rate, rate: rate, data: make([]float32, 29*rate)}
+		for _, second := range []int{1, 27} {
+			for i := range rate / 2 {
+				audio.data[second*rate+i] = 0.08
+			}
+		}
+		var starts []int
+		err := detectTrackActivity(audio, func(start int, _ []float32) error {
+			starts = append(starts, start)
+			return nil
+		}, func(int) {})
+		preRoll := 6 * (rate / 50)
+		if err != nil || len(starts) != 2 || starts[0] != rate-preRoll || starts[1] != 27*rate-preRoll {
+			t.Fatalf("rate %d: unexpected sample offsets %v, err=%v", rate, starts, err)
+		}
+	}
+}
+
+// TestTimedTokenPauses limits inferred word lengths while preserving explicit ASR durations.
+func TestTimedTokenPauses(t *testing.T) {
+	raw := &sherpa.OfflineRecognizerResult{
+		Tokens: []string{"甲", "乙", "丙"}, Timestamps: []float32{0.25, 10, 10.25},
+	}
+	words := timedTokens(raw, 50, 75)
+	if len(words) != 3 || words[0].Start != 50.25 || words[0].End != 51.05 ||
+		words[1].End != 60.25 || words[2].End != 61.05 {
+		t.Fatalf("unexpected word boundaries: %+v", words)
+	}
+	raw.Durations = []float32{1.25}
+	if got := timedTokens(raw, 50, 75)[0].End; got != 51.5 {
+		t.Fatalf("explicit duration was lost: %v", got)
 	}
 }
 

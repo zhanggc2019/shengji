@@ -67,11 +67,10 @@ func (a *App) mark(w http.ResponseWriter, r *http.Request) {
 			fail(w, 409, "请在录音或回听时标记重点")
 			return
 		}
-		if _, err := a.db.Exec("INSERT INTO recording_marks VALUES(?,?,?,?)", mark.ID, m.ID, mark.Seconds, mark.Note); err != nil {
+		if err := a.saveMark(m.ID, mark); err != nil {
 			serverFailure(w, err)
 			return
 		}
-		a.notify()
 		respond(w, 201, mark)
 		return
 	}

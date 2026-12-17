@@ -16,6 +16,9 @@ func checkBatchImport(t *testing.T, page pw.Page, audio pw.InputFile, video []by
 	root, dialog := page.Locator("body"), page.Locator("#import-dialog")
 	importAudio := role(root, "button", "导入音视频", true)
 	must(t, importAudio.Click())
+	auto := dialog.GetByLabel("导入后自动转录")
+	must(t, expect(auto).ToBeChecked())
+	must(t, auto.Uncheck())
 	picker := dialog.GetByLabel("音频或视频文件")
 	submit := role(dialog, "button", "导入", true)
 	files := make([]pw.InputFile, 21)
@@ -83,6 +86,8 @@ func checkBatchImport(t *testing.T, page pw.Page, audio pw.InputFile, video []by
 	}
 
 	must(t, importAudio.Click())
+	must(t, expect(auto).ToBeChecked())
+	must(t, auto.Uncheck())
 	must(t, picker.SetInputFiles(files[:20]))
 	must(t, submit.Click())
 	must(t, expect(dialog).ToBeHidden())
@@ -101,7 +106,7 @@ func checkAutomaticTranscription(t *testing.T, page pw.Page, audio pw.InputFile,
 		files[i].Name = fmt.Sprintf("并行录音 %d.wav", i+1)
 	}
 	must(t, dialog.GetByLabel("音频或视频文件").SetInputFiles(files))
-	must(t, dialog.GetByLabel("导入后自动转录").Check())
+	must(t, expect(dialog.GetByLabel("导入后自动转录")).ToBeChecked())
 	must(t, role(dialog, "button", "导入", true).Click())
 	must(t, expect(dialog).ToBeHidden())
 	must(t, expect(page.Locator("#notice")).ToContainText("已提交 3 条转录"))
@@ -141,6 +146,7 @@ func checkFFmpegGuide(t *testing.T, page pw.Page, audio pw.InputFile, video []by
 	root, dialog := page.Locator("body"), page.Locator("#import-dialog")
 	must(t, role(root, "button", "导入音视频", true).Click())
 	must(t, expect(dialog.Locator("#ffmpeg-status")).ToContainText("尚未安装"))
+	must(t, dialog.GetByLabel("导入后自动转录").Uncheck())
 	picker := dialog.GetByLabel("音频或视频文件")
 	videoFile := pw.InputFile{Name: "等待配置.mp4", MimeType: "video/mp4", Buffer: video}
 	if video == nil {
@@ -179,13 +185,13 @@ func checkPureTranscript(t *testing.T, page pw.Page, audio pw.InputFile) {
 	root, dialog := page.Locator("body"), page.Locator("#import-dialog")
 	must(t, role(root, "button", "导入音视频", true).Click())
 	selectValue(t, dialog.GetByLabel("记录模式"), "transcript")
+	must(t, expect(dialog.GetByLabel("导入后自动转录")).ToBeChecked())
 	must(t, dialog.GetByLabel("记录名称").Fill("纯转录验收"))
 	must(t, dialog.GetByLabel("音频或视频文件").SetInputFiles(audio))
 	must(t, role(dialog, "button", "导入", true).Click())
 	must(t, expect(role(root, "heading", "纯转录验收", true)).ToBeVisible())
 	must(t, expect(page.Locator("#date")).ToContainText("纯转录"))
 	must(t, expect(role(root, "tab", "AI 纪要", true)).ToBeHidden())
-	must(t, role(root, "button", "生成转录", true).Click())
 	must(t, expect(page.Locator("#transcription-metrics")).ToContainText("音频时长 00:02"))
 	must(t, expect(role(root, "button", "发布", true)).ToBeVisible())
 	must(t, role(root, "button", "编辑转录片段 1", true).Click())

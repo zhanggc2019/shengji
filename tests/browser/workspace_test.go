@@ -14,12 +14,16 @@ const fixtureMeeting = "浏览器验收会议"
 // configureProviders selects the local doubles through the same dialog used by operators.
 func configureProviders(t *testing.T, page pw.Page, providerURL string) {
 	dialog := openSettings(t, page)
+	processing := dialog.GetByLabel("会后自动处理")
+	must(t, expect(processing).ToHaveValue(""))
+	selectValue(t, processing, "summary")
 	provider := dialog.GetByLabel("转录服务", pw.LocatorGetByLabelOptions{Exact: pw.Bool(true)})
 	selectValue(t, provider, "sherpa")
 	must(t, expect(dialog.GetByLabel("模型保存位置")).ToBeVisible())
 	must(t, expect(dialog.GetByLabel("转录 API Key")).ToBeHidden())
 	must(t, expect(dialog.GetByLabel("转录模型", pw.LocatorGetByLabelOptions{Exact: pw.Bool(true)})).ToHaveValue("sensevoice"))
 	selectValue(t, provider, "openai")
+	must(t, expect(dialog.Locator("#after-recording-hint")).ToContainText("录音将自动发送"))
 	must(t, dialog.GetByLabel("转录服务地址").Fill(providerURL))
 	must(t, dialog.GetByLabel("转录模型", pw.LocatorGetByLabelOptions{Exact: pw.Bool(true)}).Fill("whisper-1"))
 	must(t, dialog.GetByLabel("转录 API Key").Fill(fixtureASRKey))
@@ -27,6 +31,9 @@ func configureProviders(t *testing.T, page pw.Page, providerURL string) {
 	must(t, dialog.GetByLabel("摘要 API Key").Fill(fixtureSummaryKey))
 	must(t, role(dialog, "button", "保存", true).Click())
 	must(t, expect(dialog).ToBeHidden())
+	dialog = openSettings(t, page)
+	must(t, expect(dialog.GetByLabel("会后自动处理")).ToHaveValue("summary"))
+	must(t, page.Keyboard().Press("Escape"))
 }
 
 // checkSharedWorkspace verifies cross-client settings, ASR, editing, summary, downloads, and search.
@@ -44,6 +51,7 @@ func checkSharedWorkspace(t *testing.T, page, peer pw.Page, url, providerURL str
 	}
 	root, dialog := page.Locator("body"), page.Locator("#import-dialog")
 	must(t, role(root, "button", "导入音视频", true).Click())
+	must(t, expect(dialog.GetByLabel("导入后自动转录")).ToBeDisabled())
 	must(t, dialog.GetByLabel("记录名称").Fill(fixtureMeeting))
 	must(t, dialog.GetByLabel("音频或视频文件").SetInputFiles(audio))
 	must(t, role(dialog, "button", "导入", true).Click())
@@ -267,6 +275,37 @@ func checkTimedTextLayout(t *testing.T, page pw.Page) {
 	must(t, err)
 	_, err = page.Evaluate(`() => { const audio = document.querySelector('audio'); audio.pause(); audio.currentTime = 0; }`)
 	must(t, err)
+	checkLegacySubtitles(t, page)
+}
+
+// checkLegacySubtitles seeks in both directions across a pause recorded by an older local worker.
+func checkLegacySubtitles(t *testing.T, page pw.Page) {
+	t.Helper()
+	checkPageCondition(t, page, `() => {
+		const original = state.meeting;
+		const audio = document.querySelector("#audio-player");
+		const active = () => document.querySelector("#transcript .segment.active .token.active")?.textContent;
+		try {
+			state.meeting = {...original, transcription_source: {provider:"sherpa", model:"paraformer"},
+				segments:[{text:"甲乙", start:0, end:25, words:[
+					{word:"甲", start:0.1, end:1.5}, {word:"乙", start:1.5, end:25}
+				]}]};
+			renderSegments(state.meeting.segments);
+			audio.currentTime = 1.6;
+			highlight();
+			if (active() !== "乙") return false;
+			audio.currentTime = 1.2;
+			highlight();
+			if (document.querySelector("#transcript .active")) return false;
+			audio.currentTime = 0.15;
+			highlight();
+			return active() === "甲";
+		} finally {
+			audio.currentTime = 0;
+			state.meeting = original;
+			renderSegments(original.segments);
+		}
+	}`)
 }
 
 // checkNotesDraft verifies that navigating between meetings retains unsaved text.
@@ -343,6 +382,28 @@ func checkMeetingTools(t *testing.T, page pw.Page) {
 	must(t, page.Locator("#transcript-tab").Click())
 }
 
+// checkRecordingSources verifies that the scenario text selects the intended devices without recording.
+func checkRecordingSources(t *testing.T, page pw.Page) {
+	t.Helper()
+	choices := role(page.Locator("body"), "radiogroup", "收音方式", true)
+	dual := role(choices, "radio", "线上双路", true)
+	mic, system := page.Locator("#mic-field"), page.Locator("#system-field")
+	must(t, expect(dual).ToBeChecked())
+	must(t, expect(choices.GetByText("腾讯会议、飞书、钉钉、Zoom")).ToBeVisible())
+	must(t, choices.GetByText("线下会议、面对面访谈").Click())
+	must(t, expect(role(choices, "radio", "仅麦克风", true)).ToBeChecked())
+	must(t, expect(mic).ToBeVisible())
+	must(t, expect(system).ToBeHidden())
+	must(t, choices.GetByText("听网课、看直播").Click())
+	must(t, expect(role(choices, "radio", "仅系统", true)).ToBeChecked())
+	must(t, expect(mic).ToBeHidden())
+	must(t, expect(system).ToBeVisible())
+	must(t, page.Keyboard().Press("ArrowRight"))
+	must(t, expect(dual).ToBeChecked())
+	must(t, expect(mic).ToBeVisible())
+	must(t, expect(system).ToBeVisible())
+}
+
 // checkRecordingShortcut exercises live recorder presentation without using the microphone.
 func checkRecordingShortcut(t *testing.T, page pw.Page) {
 	t.Helper()
@@ -351,6 +412,7 @@ func checkRecordingShortcut(t *testing.T, page pw.Page) {
 	heading := role(root, "heading", "另一场会议", true)
 	must(t, expect(heading).ToBeVisible())
 	must(t, expect(role(library, "button", "另一场会议")).ToBeFocused())
+	checkRecordingSources(t, page)
 	_, err := page.Evaluate(`() => {
 		state.recording = {meeting_id: state.id, state: "recording", seconds: 128, mic_peak: .6};
 		renderControls();
@@ -362,6 +424,14 @@ func checkRecordingShortcut(t *testing.T, page pw.Page) {
 	must(t, badge.Click())
 	must(t, expect(heading).ToBeFocused())
 	must(t, expect(role(root, "button", "停止并保存", true)).ToBeVisible())
+	must(t, expect(page.Locator("#quick-live")).ToBeHidden())
+	must(t, role(library, "button", fixtureMeeting).Click())
+	must(t, expect(role(root, "heading", fixtureMeeting, true)).ToBeVisible())
+	_, err = page.WaitForFunction("() => !state.busy", nil)
+	must(t, err)
+	must(t, page.Keyboard().Press("Control+Alt+r"))
+	must(t, expect(heading).ToBeFocused())
+	must(t, expect(badge).ToContainText("02:08"))
 	_, err = page.Evaluate(`() => { state.recording = {state: "idle"}; renderControls(); }`)
 	must(t, err)
 	must(t, expect(badge).ToBeHidden())
@@ -382,6 +452,9 @@ func checkNarrowWorkspace(t *testing.T, browser pw.Browser, url string) {
 	must(t, err)
 	root := page.Locator("body")
 	must(t, expect(role(root, "heading", "另一场会议")).ToBeVisible())
+	must(t, expect(page.Locator(".source-choices")).ToBeVisible())
+	checkPageCondition(t, page, `() => [...document.querySelectorAll(".source-choices label")]
+		.every(label => label.scrollWidth <= label.clientWidth && label.getBoundingClientRect().right <= innerWidth)`)
 	library := role(root, "button", "会议库", true)
 	must(t, expect(library).ToHaveAttribute("aria-expanded", "false"))
 	const compactHeader = "document.querySelector('#workspace-content').getBoundingClientRect().top < 60"

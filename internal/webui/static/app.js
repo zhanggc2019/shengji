@@ -60,7 +60,11 @@ async function api(path, method = "GET", body) {
   const response = await fetch(path, options);
   if (response.status === 204) return null;
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || "请求失败（" + response.status + "）");
+  if (!response.ok) {
+    const error = new Error(result.error || "请求失败（" + response.status + "）");
+    error.code = result.code;
+    throw error;
+  }
   return result;
 }
 
@@ -349,6 +353,7 @@ function setConnection(text) {
   label.querySelector(".connection-short").textContent = state.online ? "" : "重连中";
   label.title = text;
   label.classList.toggle("online", state.online);
+  renderControls();
 }
 
 // showPanel exposes the selected view while preserving unsaved text.
@@ -388,6 +393,8 @@ function renderJob(kind, target) {
     queued: label + "已排队",
     running: kind === "transcription" ? "正在转录…" : "正在生成纪要…",
     completed: label + "已完成",
+    cancelled: label + "已取消",
+    reverted: "已恢复上一版",
     failed: label + "失败" + (job.error ? "：" + job.error : ""),
   }[job.state] || "";
   if (node.textContent !== text) node.textContent = text;
@@ -506,13 +513,41 @@ function renderMeeting(meeting) {
   const notes = state.noteDrafts.get(meeting.id) ?? meeting.notes;
   if ($("notes").value !== notes) $("notes").value = notes;
   renderTranscriptionInfo(meeting);
+  renderDraftStatus(meeting);
   renderSegments(meeting.segments || []);
   renderMarks(meeting);
   renderSummary(meeting.summary_html, meeting.summary);
   renderJob("transcription", "transcribe-status");
   renderJob("summary", "summary-status");
+  renderJobActions(meeting);
   renderTranscriptionTask();
   renderControls();
+}
+
+// renderJobActions binds cancellation and rollback to the result being viewed, even across refreshes.
+function renderJobActions(meeting) {
+  const job = meeting.jobs?.find(item => ["queued", "running"].includes(item.state));
+  $("job-control").hidden = !job;
+  if (job) {
+    const name = job.kind === "summary" ? "生成纪要" : "转录";
+    $("job-hint").textContent = "可以切换会议，后台将继续" + name + "。";
+    $("cancel-job").textContent = "取消" + name;
+    $("cancel-job").onclick = () => run(async () => {
+      await api(pathFor(meeting.id) + "/jobs/" + job.id, "DELETE");
+      await refreshCurrent();
+      notify("已取消，录音和已有文字已保留。", "success");
+    });
+  }
+  const restore = $("restore-transcript");
+  restore.hidden = Boolean(job) || !meeting.restore_job;
+  restore.onclick = () => {
+    confirmRemoval("恢复上一版", "将换回上次转录前的原文、发言人和纪要。当前版本及后续校对将被替换。", async () => {
+      if (state.id !== meeting.id) return;
+      await api(pathFor(meeting.id) + "/restore-transcript/" + meeting.restore_job, "POST");
+      await refreshCurrent();
+    });
+    $("confirm-action").textContent = "确认恢复";
+  };
 }
 
 // transcriptionMeasurements formats one run's timing consistently across the panel and history.
@@ -529,7 +564,8 @@ function renderTranscriptionInfo(meeting) {
   const details = $("transcription-history");
   details.hidden = !hasTranscript;
   if (!hasTranscript) details.open = false;
-  $("transcription-source").textContent = hasTranscript ? "转录模型：" + (meeting.transcription_source?.label || "未记录") : "";
+  $("transcription-source").textContent = hasTranscript ? "转录模型：" +
+    (meeting.transcription_source?.label || (meeting.live_count ? "SenseVoice · 实时初稿" : "未记录")) : "";
   $("transcription-metrics").textContent = hasTranscript ? transcriptionMeasurements(meeting.transcription_metrics, meeting.duration) : "";
   const runs = (meeting.jobs || []).filter((job) => job.transcription_metrics);
   const history = $("transcription-runs");
@@ -555,9 +591,11 @@ async function recordAudioDuration() {
 
 // renderRecorder keeps the global recording shortcut and the current meeting's audio controls in sync.
 function renderRecorder(current, active, owns, hasAudio, pending) {
-  const liveText = active ? ({recording: "录音中", paused: "已暂停", error: "录音中断"}[current.state] || "") : "";
+  const liveText = active ? ({recording: "录音中", paused: "已暂停", stopping: "正在保存", error: "录音中断"}[current.state] || "") : "";
   const badge = $("recording-badge");
   const label = $("recording-label");
+  $("quick-live").hidden = !state.online || active;
+  $("quick-live-start").disabled = $("quick-source").disabled = state.busy || !state.initialized;
   badge.hidden = !liveText;
   if (badge.dataset.state !== current.state) badge.dataset.state = current.state;
   if (label.textContent !== liveText) {
@@ -583,13 +621,15 @@ function renderRecorder(current, active, owns, hasAudio, pending) {
   $("mic-meter").value = current.mic_peak || 0;
   $("system-meter").value = current.system_peak || 0;
   $("meters").hidden = !owns;
-  $("audio-options").hidden = owns || hasAudio;
-  $("start-button").hidden = owns || hasAudio;
+  const textOnly = Boolean(state.meeting?.segments?.length && !hasAudio);
+  $("audio-options").hidden = owns || hasAudio || textOnly;
+  $("start-button").hidden = owns || hasAudio || textOnly;
   $("start-button").disabled = state.busy || active || pending;
-  $("pause-button").hidden = !owns || current.state === "error";
+  $("pause-button").hidden = !owns || ["error", "stopping"].includes(current.state);
   const pauseText = current.state === "paused" ? "继续录音" : "暂停";
   if ($("pause-button").textContent !== pauseText) $("pause-button").textContent = pauseText;
   $("stop-button").hidden = !owns;
+  $("stop-button").disabled = state.busy || current.state === "stopping";
 }
 
 // renderControls mirrors the authoritative recorder and job state in all open windows.
@@ -626,8 +666,9 @@ function renderControls() {
   $("transcribe-button").hidden = !hasAudio || needsModel;
   $("transcribe-button").disabled = state.busy || pending || owns;
   $("transcribe-settings").disabled = state.busy;
-  $("transcribe-button").textContent = hasTranscript ? "重新转录" : "生成转录";
-  $("transcribe-button").classList.toggle("primary", !hasTranscript);
+  const draft = hasTranscript && meeting.live_count && !meeting.transcription_source;
+  $("transcribe-button").textContent = draft ? "生成正式原文" : hasTranscript ? "重新转录" : "生成转录";
+  $("transcribe-button").classList.toggle("primary", !hasTranscript || Boolean(draft));
   $("transcribe-settings").hidden = !needsModel;
   $("transcribe-setup-hint").hidden = !needsModel || hasTranscript;
   $("transcribe-settings").classList.toggle("primary", !hasTranscript);
@@ -689,6 +730,13 @@ function navigateWords(event) {
   destinations[event.key]?.focus();
 }
 
+// playbackStart skips leading silence in older fixed windows while keeping the initial consonant.
+function playbackStart(segment) {
+  const first = segment.words?.[0];
+  if (state.meeting?.transcription_source?.provider !== "sherpa" || !first || first.start >= segment.end) return segment.start;
+  return Math.max(segment.start, first.start - 0.2);
+}
+
 // renderSegments builds time links and opens an editor without interpolating user text.
 function renderSegments(segments) {
   const transcript = $("transcript");
@@ -703,10 +751,11 @@ function renderSegments(segments) {
       row.hidden = !online.showEcho;
     }
     const meta = elem("div", undefined, "segment-meta");
-    const stamp = elem("button", formatClock(segment.start), "stamp");
+    const start = playbackStart(segment);
+    const stamp = elem("button", formatClock(start), "stamp");
     stamp.title = "播放此处";
     stamp.disabled = !(segment.end > segment.start);
-    stamp.addEventListener("click", () => seek(segment.start));
+    stamp.addEventListener("click", () => seek(start));
     meta.append(stamp);
     if (state.meeting.mode !== "transcript") {
       meta.append(elem("small", segment.speaker || "发言人"));
@@ -780,26 +829,54 @@ function seek(seconds) {
   player.play().catch(() => {});
 }
 
-// highlight tracks the current segment and word without rebuilding the transcript.
+// highlight follows the media clock, ignoring long inferred token tails stored by older local workers.
 function highlight() {
   const player = $("audio-player");
   const segments = state.meeting?.segments || [];
   const now = player.currentTime;
-  const index = segments.findIndex((segment) => (!segment.echo || online.showEcho) &&
-    (!$("play-track").value || !segment.source || segment.source === $("play-track").value) && segment.start <= now && now < segment.end);
+  const track = $("play-track").value;
+  const local = state.meeting?.transcription_source?.provider === "sherpa";
+  let wordIndex = -1;
+  const index = segments.findIndex((segment) => {
+    if (now < segment.start || now >= segment.end || (segment.echo && !online.showEcho) ||
+        (track && segment.source && segment.source !== track)) return false;
+    if (!segment.words?.length) return true;
+    wordIndex = segment.words.findIndex((word, i) => {
+      if (now < word.start || now >= word.end) return false;
+      // Legacy workers used exactly the next onset or the end of the chunk as the inferred end.
+      const inferred = word.end === (segment.words[i + 1]?.start ?? segment.end);
+      return !local || !inferred || now < word.start + 0.8;
+    });
+    return !local || wordIndex >= 0;
+  });
   const row = index < 0 ? null : $("transcript").children[index];
   if (state.lastLine !== row) {
     state.lastLine?.classList.remove("active");
     row?.classList.add("active");
     state.lastLine = row;
+    if (row && !player.paused && !$("transcript-panel").hidden) {
+      row.scrollIntoView({block: "nearest", inline: "nearest"});
+    }
+  } else if ((state.lastWord?.dataset.word ?? "-1") === String(wordIndex)) {
+    return;
   }
-  const words = index < 0 ? [] : (segments[index].words || []);
-  const wordIndex = words.findIndex((word) => word.start <= now && now < word.end);
   const word = wordIndex < 0 ? null : row?.querySelector('[data-word="' + wordIndex + '"]');
   if (state.lastWord !== word) {
     state.lastWord?.classList.remove("active");
     word?.classList.add("active");
     state.lastWord = word;
+  }
+}
+
+let playbackFrame = 0;
+
+// followPlayback samples currentTime between coarse timeupdate events, including at faster playback speeds.
+function followPlayback() {
+  const player = $("audio-player");
+  cancelAnimationFrame(playbackFrame);
+  highlight();
+  if (!player.paused && !player.ended && !player.seeking && player.readyState >= 3 && state.meeting?.segments?.length) {
+    playbackFrame = requestAnimationFrame(followPlayback);
   }
 }
 
@@ -887,6 +964,8 @@ async function openSettings(focusModel = false) {
   updateASRSettings(false);
   updateSummarySettings(false);
   $("credentials-notice").hidden = Boolean(config.credentials?.can_manage);
+  $("after-recording").disabled = !config.credentials?.can_manage;
+  describeProcessing();
   $("settings-dialog").showModal();
   focusSettingsSection(focusModel && !$("asr-local-model").hidden ? $("asr-local-model") : $("asr-provider"));
   notify("");
@@ -1143,11 +1222,16 @@ function showImportQueue() {
     available.some((entry) => entry.error) ? "重试失败文件" : "导入";
 }
 
+// updateImportSubmit keeps the current batch choice while explaining unavailable or remote transcription.
 function updateImportSubmit() {
   $("import-submit").disabled = state.busy || $("import-file").disabled ||
     importQueue.length > maxImportFiles || !importQueue.some(canImportFile);
-  $("import-auto-transcribe").disabled = $("import-file").disabled || Boolean(state.asrNeedsModel);
-  $("import-transcription-hint").hidden = !state.asrNeedsModel;
+  const auto = $("import-auto-transcribe");
+  const hint = $("import-transcription-hint");
+  auto.disabled = $("import-file").disabled || Boolean(state.asrNeedsModel);
+  hint.hidden = !state.asrNeedsModel && !(auto.checked && online.config.asr_provider && online.config.asr_provider !== "sherpa");
+  const message = state.asrNeedsModel ? "本机模型尚未就绪，本次只导入文件。" : "自动转录会将音频发送到当前选择的在线转录服务。";
+  if (!hint.hidden && hint.textContent !== message) hint.textContent = message;
 }
 
 // checkImportTool rechecks the service host and never requests the selected files.
@@ -1478,6 +1562,7 @@ function connectDesktopUpdates() {
   const webview = window.chrome?.webview;
   if (!webview) return;
   webview.postMessage("wails:runtime:ready");
+  webview.postMessage("shengji:shortcut:status");
   webview.postMessage("shengji:update:status");
 }
 
@@ -1534,6 +1619,7 @@ function wireEvents() {
   $("install-update").onclick = startDesktopUpdate;
   $("import-button").onclick = $("empty-import").onclick = openImportDialog;
   $("import-file").onchange = selectImportFiles;
+  $("import-auto-transcribe").onchange = updateImportSubmit;
   $("ffmpeg-recheck").onclick = checkImportTool;
   $("import-dialog").addEventListener("cancel", (event) => {
     if ($("import-file").disabled) event.preventDefault();
@@ -1576,15 +1662,20 @@ function wireEvents() {
   $("start-button").onclick = () => run(() => record("start"));
   $("pause-button").onclick = () => run(() => record(state.recording.state === "paused" ? "resume" : "pause"));
   $("stop-button").onclick = () => run(() => record("stop"));
-  $("audio-player").addEventListener("timeupdate", highlight);
+  for (const event of ["playing", "pause", "ended", "timeupdate", "seeking", "seeked", "emptied"]) {
+    $("audio-player").addEventListener(event, followPlayback);
+  }
   $("audio-player").addEventListener("loadedmetadata", recordAudioDuration);
   $("transcribe-button").onclick = () => {
     if (!state.meeting.segments?.length) return run(() => startJob("transcription"));
     const id = state.id;
-    confirmRemoval("重新转录", "成功后将替换原文、已校对的发言人和 AI 纪要。录音、笔记和重点会保留。", async () => {
+    const draft = state.meeting.live_count && !state.meeting.transcription_source;
+    const message = draft ? "转录成功后会替换当前校对内容并清空已有纪要。实时初稿仍可单独查看。" :
+      "成功后将替换原文、已校对的发言人和 AI 纪要。录音、笔记和重点会保留。";
+    confirmRemoval(draft ? "生成正式原文" : "重新转录", message, async () => {
       if (id === state.id) await startJob("transcription");
     });
-    $("confirm-action").textContent = "确认重新转录";
+    $("confirm-action").textContent = draft ? "生成正式原文" : "确认重新转录";
   };
   $("summary-button").onclick = () => run(() => startJob("summary"));
   $("notes").oninput = () => {

@@ -56,19 +56,27 @@ func (s localModelSource) fileNames() []string {
 // verifyAssets checks the installed model once per meeting, keeping the settings poll lightweight.
 func (s localModelSource) verifyAssets(dir string) error {
 	for _, asset := range s.assets {
-		file, err := os.Open(filepath.Join(dir, asset.name))
-		if err != nil {
+		if err := asset.verify(dir); err != nil {
 			return err
 		}
-		hash := sha256.New()
-		size, err := io.Copy(hash, io.LimitReader(file, asset.size+1))
-		_ = file.Close()
-		if err != nil {
-			return err
-		}
-		if size != asset.size || fmt.Sprintf("%x", hash.Sum(nil)) != asset.digest {
-			return fmt.Errorf("%s 大小或 SHA-256 校验失败", asset.name)
-		}
+	}
+	return nil
+}
+
+// verify checks the selected asset without loading unrelated models into memory.
+func (asset modelAsset) verify(dir string) error {
+	file, err := os.Open(filepath.Join(dir, asset.name))
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	size, err := io.Copy(hash, io.LimitReader(file, asset.size+1))
+	if err != nil {
+		return err
+	}
+	if size != asset.size || fmt.Sprintf("%x", hash.Sum(nil)) != asset.digest {
+		return fmt.Errorf("%s 大小或 SHA-256 校验失败", asset.name)
 	}
 	return nil
 }

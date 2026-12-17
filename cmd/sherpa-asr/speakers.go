@@ -91,9 +91,10 @@ func (d *speechDecoder) line(start int, samples []float32) error {
 // detectTrackActivity omits silent channel gaps when no optional VAD model is installed.
 // A short pre-roll protects initial consonants and all offsets stay on the original timeline.
 func detectTrackActivity(audio *audioInput, consume func(int, []float32) error, report func(int)) error {
-	const step = pcmRate / 50
-	const preRoll = 6 * step
+	step := max(1, audio.rate/50)
+	preRoll := 6 * step
 	var samples []float32
+	var recentPower float64
 	start, active, quiet := 0, 0, 0
 	flush := func() error {
 		var err error
@@ -110,7 +111,11 @@ func detectTrackActivity(audio *audioInput, consume func(int, []float32) error, 
 		for _, v := range block {
 			energy += float64(v * v)
 		}
-		if energy > float64(len(block))*0.0015*0.0015 {
+		// Suppress low-level bleed between nearby utterances, then ease back for quieter speakers.
+		power := energy / float64(len(block))
+		recentPower = max(power, recentPower*0.995)
+		threshold := max(0.0015*0.0015, min(0.005*0.005, recentPower/250))
+		if power > threshold {
 			if active == 0 {
 				start = offset - len(samples)
 			}
@@ -124,7 +129,7 @@ func detectTrackActivity(audio *audioInput, consume func(int, []float32) error, 
 			copy(samples, samples[len(samples)-preRoll:])
 			samples = samples[:preRoll]
 		}
-		if active > 0 && (quiet >= 18 || len(samples) >= pcmRate*14) {
+		if active > 0 && (quiet >= 18 || len(samples) >= audio.rate*14) {
 			return flush()
 		}
 		return nil

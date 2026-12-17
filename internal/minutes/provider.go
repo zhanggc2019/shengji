@@ -45,6 +45,9 @@ type asrResult struct {
 
 // validateSettings limits configured endpoints to HTTP provider base addresses.
 func validateSettings(c Settings) error {
+	if c.AfterRecording != "" && c.AfterRecording != "transcribe" && c.AfterRecording != "summary" {
+		return errors.New("请选择有效的会后处理方式")
+	}
 	profile, ok := summaryProfile(c.Provider)
 	if !ok {
 		return errors.New("请选择摘要服务")

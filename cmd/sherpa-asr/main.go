@@ -157,6 +157,10 @@ func recognize(opt options) ([]transcript.Segment, error) {
 	}
 	vadPath := filepath.Join(opt.dir, "silero_vad.onnx")
 	_, vadErr := os.Stat(vadPath)
+	if shared := os.Getenv("SHENGJI_ASR_VAD"); vadErr != nil && shared != "" {
+		vadPath = shared
+		_, vadErr = os.Stat(vadPath)
+	}
 	if opt.speakerDir != "" {
 		vadPath = filepath.Join(opt.speakerDir, "silero_vad.onnx")
 		if opt.track != "mic" {
@@ -172,7 +176,8 @@ func recognize(opt options) ([]transcript.Segment, error) {
 	switch {
 	case opt.speakerDir != "" || (vadErr == nil && audio.rate == pcmRate):
 		err = detectSpeech(audio, vadPath, decoder.turn, report)
-	case opt.track != "" && audio.rate == pcmRate:
+	case opt.track != "" || opt.family == "paraformer" || opt.family == "sensevoice":
+		// Keep pauses on the source clock even for a single imported track with no Silero package.
 		err = detectTrackActivity(audio, decoder.turn, report)
 	default:
 		err = audio.blocks(audio.rate*25, func(start int, samples []float32) error {
@@ -289,9 +294,10 @@ func timedTokens(raw *sherpa.OfflineRecognizerResult, start, end float64) []tran
 		if label == "" || strings.HasPrefix(label, "<|") || strings.HasPrefix(label, "<blank") || math.IsNaN(t0) || t0 < start || t0 >= end {
 			continue
 		}
-		t1 := end
+		// An onset only identifies when a word begins. A long pause is not part of that word.
+		t1 := min(end, t0+0.8)
 		if i+1 < len(raw.Timestamps) {
-			t1 = min(end, float64(raw.Timestamps[i+1])+start)
+			t1 = min(t1, float64(raw.Timestamps[i+1])+start)
 		}
 		if i < len(raw.Durations) && raw.Durations[i] > 0 {
 			t1 = min(end, t0+float64(raw.Durations[i]))

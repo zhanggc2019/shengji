@@ -26,6 +26,7 @@ type CaptureOptions struct {
 	MicDevice    string `json:"mic_device"`
 	SystemDevice string `json:"system_device"`
 	AutoGain     bool   `json:"auto_gain"`
+	live         bool
 	warning      func(string)
 	suspended    func() (mic, system bool)
 }
@@ -44,7 +45,8 @@ type captureDeviceList struct {
 // Capture runs the native input until cancellation and reports startup readiness separately.
 type Capture func(context.Context, CaptureOptions, chan<- error, func([]int16, []int16) error) error
 
-type recordView struct {
+// RecorderStatus describes the same capture clock to the native tray and web clients.
+type RecorderStatus struct {
 	MeetingID   string  `json:"meeting_id,omitempty"`
 	State       string  `json:"state"`
 	Seconds     float64 `json:"seconds"`
@@ -63,7 +65,7 @@ type recording struct {
 	amount     uint32
 	syncAt     time.Time
 	options    CaptureOptions
-	view       recordView
+	view       RecorderStatus
 	cancel     context.CancelFunc
 	done       chan struct{}
 	runErr     error
@@ -240,6 +242,9 @@ func (a *App) startRecording(m Meeting, options CaptureOptions) error {
 	if a.recording != nil || m.HasAudio {
 		return errRecordingBusy
 	}
+	if m.LiveCount > 0 || len(m.Segments) > 0 {
+		return errors.New("这条记录已有恢复的文字，请新建记录录音")
+	}
 	active, err := a.jobActive(m.ID)
 	if err != nil {
 		return err
@@ -254,15 +259,18 @@ func (a *App) startRecording(m Meeting, options CaptureOptions) error {
 	}
 	r := &recording{
 		options: options, done: make(chan struct{}), syncAt: time.Now(), micGain: 1, systemGain: 1,
-		view: recordView{MeetingID: m.ID, State: "recording", SystemAudio: options.SystemAudio, SystemOnly: options.SystemOnly},
+		view: RecorderStatus{MeetingID: m.ID, State: "recording", SystemAudio: options.SystemAudio, SystemOnly: options.SystemOnly},
 	}
 	// Track the intent before creating files so startup crashes can be reconciled too.
-	if _, err = a.db.Exec("UPDATE meetings SET recording='recording' WHERE id=?", m.ID); err != nil {
+	if err = a.prepareRecording(m); err != nil {
 		return err
 	}
 	keep := false
 	defer func() {
 		if !keep {
+			if r.onClose != nil {
+				r.onClose()
+			}
 			for _, f := range r.files {
 				f.Close()
 				os.Remove(f.Name())
@@ -286,6 +294,9 @@ func (a *App) startRecording(m Meeting, options CaptureOptions) error {
 	options.warning = r.setWarning
 	options.suspended = r.suspended
 	ready := make(chan error, 1)
+	if options.live {
+		a.startCaptions(r, m.ID)
+	}
 	go func() {
 		defer close(r.done)
 		r.runErr = a.capture(ctx, options, ready, r.appendFrames)
@@ -363,6 +374,13 @@ func (a *App) stopRecording(id string) error {
 // finishRecording closes the capture before publishing a repaired WAV and database metadata.
 func (a *App) finishRecording() error {
 	r := a.recording
+	r.mu.Lock()
+	final := r.view
+	r.mu.Unlock()
+	final.State = "stopping"
+	final.MicPeak, final.SystemPeak = 0, 0
+	a.stopping.Store(&final)
+	defer a.stopping.Store(nil)
 	r.cancel()
 	<-r.done
 	if r.onClose != nil {
@@ -415,12 +433,15 @@ func (a *App) recoverRecordings() error {
 }
 
 // liveRecording returns a small snapshot without querying SQLite.
-func (a *App) liveRecording() recordView {
+func (a *App) liveRecording() RecorderStatus {
+	if final := a.stopping.Load(); final != nil {
+		return *final
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	r := a.recording
 	if r == nil {
-		return recordView{State: "idle"}
+		return RecorderStatus{State: "idle"}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

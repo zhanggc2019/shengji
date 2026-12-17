@@ -41,7 +41,10 @@ func TestTrackEchoMatching(t *testing.T) {
 	}
 }
 
-type channelASR struct{ testAI }
+type channelASR struct {
+	testAI
+	vadPath string
+}
 
 // Transcribe identifies the file that was actually supplied to the fake recognizer.
 func (f *channelASR) Transcribe(_ context.Context, c Settings, path, _ string) ([]Segment, error) {
@@ -49,6 +52,7 @@ func (f *channelASR) Transcribe(_ context.Context, c Settings, path, _ string) (
 		c.asrProgress(transcript.Progress{AudioSeconds: 4, ProcessedSeconds: 4})
 	}
 	if c.asrTrack == "" {
+		f.vadPath = c.vadModel
 		if c.Diarize || c.speakerModel != "" || strings.Count(filepath.Base(path), ".") != 1 {
 			return nil, errors.New("incorrect mixed request")
 		}
@@ -64,6 +68,44 @@ func (f *channelASR) Transcribe(_ context.Context, c Settings, path, _ string) (
 		return []Segment{{Text: "收到", Start: 3, End: 4}}, nil
 	}
 	return []Segment{{Text: "本周五前提交", Start: 1, End: 2, Speaker: "说话人 2"}}, nil
+}
+
+// TestSharedSpeechDetection reuses one verified detector across imports without enabling speaker labels.
+func TestSharedSpeechDetection(t *testing.T) {
+	speakerFixture(t)
+	probe := &channelASR{}
+	app, err := Open(t.TempDir(), nil, probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	writeLocalModelFixture(t, app.managedModelDir("sensevoice"))
+	dir := app.managedModelDir("campplus")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, asset := range localModelSources["campplus"].assets {
+		if err := os.WriteFile(filepath.Join(dir, asset.name), []byte(asset.name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config := defaultSettings
+	config.Diarize = true
+	detector := filepath.Join(dir, "silero_vad.onnx")
+	for _, name := range []string{"first.wav", "second.wav", "corrupt.wav"} {
+		want := detector
+		if name == "corrupt.wav" {
+			if err := os.WriteFile(detector, []byte("SILERO_VAD.ONNX"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			want = ""
+		}
+		m := Meeting{Mode: modeTranscript, audio: name}
+		_, _, err := app.transcribeMeeting(t.Context(), config, m, "zh")
+		if err != nil || probe.vadPath != want || app.modelUsers["campplus"] != 0 {
+			t.Fatalf("%s: detector=%q users=%d err=%v", name, probe.vadPath, app.modelUsers["campplus"], err)
+		}
+	}
 }
 
 // TestMeetingTrackSelection verifies the durable job's routing and progress for dual-track recordings.

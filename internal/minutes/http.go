@@ -221,10 +221,8 @@ func (a *App) record(w http.ResponseWriter, r *http.Request) {
 	switch action {
 	case "start":
 		a.stopPreview()
+		opts.CaptureOptions.live = opts.Live
 		err = a.startRecording(m, opts.CaptureOptions)
-		if err == nil && opts.Live {
-			a.startCaptions(m.ID)
-		}
 	case "mute", "unmute":
 		err = a.setMicMuted(m.ID, action == "mute")
 	case "pause":
@@ -302,6 +300,7 @@ func (a *App) enqueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	config.SummaryPrompt = ""
+	config.AfterRecording = ""
 	if kind == "summary" && input.Template != "" {
 		prompt, err := a.templatePrompt(input.Template)
 		if err != nil {
@@ -521,6 +520,12 @@ func (a *App) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		config.MeetingWatch = previous.MeetingWatch
+		// A remote client must not opt in to sending future recordings to another endpoint.
+		config.AfterRecording = ""
+		if previous.ASRProvider == config.ASRProvider && previous.ASRURL == config.ASRURL &&
+			previous.Provider == config.Provider && previous.LLMURL == config.LLMURL {
+			config.AfterRecording = previous.AfterRecording
+		}
 	}
 	if err := a.saveSettings(config, changes...); err != nil {
 		serverFailure(w, err)
@@ -584,7 +589,7 @@ func (a *App) respondSettings(w http.ResponseWriter, r *http.Request, config Set
 type browserEvent struct {
 	Live           *liveView           `json:"live,omitempty"`
 	Revision       uint64              `json:"revision"`
-	Recording      recordView          `json:"recording"`
+	Recording      RecorderStatus      `json:"recording"`
 	Transcriptions *transcriptionQueue `json:"transcriptions,omitempty"`
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -129,12 +130,30 @@ func (a *App) transcribe(ctx context.Context, config Settings, filename, languag
 	if config.ASRProvider == "sherpa" {
 		a.modelMu.Lock()
 		a.modelUsers[config.ASRModel]++
+		// A single shared Silero model can segment regular imports without running speaker identification.
+		var sharedDir string
+		if config.speakerModel == "" {
+			sharedDir = a.resolveLocalModelDir("campplus", config)
+		}
+		if sharedDir != "" {
+			a.modelUsers["campplus"]++
+		}
 		a.modelMu.Unlock()
 		defer func() {
 			a.modelMu.Lock()
 			a.modelUsers[config.ASRModel]--
+			if sharedDir != "" {
+				a.modelUsers["campplus"]--
+			}
 			a.modelMu.Unlock()
 		}()
+		if sharedDir != "" {
+			for _, asset := range localModelSources["campplus"].assets {
+				if asset.name == "silero_vad.onnx" && asset.verify(sharedDir) == nil {
+					config.vadModel = filepath.Join(sharedDir, asset.name)
+				}
+			}
+		}
 		if !hasLocalModel(config.ASRModel, config.ASRModelDir) {
 			config.ASRModelDir = a.resolveLocalModelDir(config.ASRModel, config)
 			if config.ASRModelDir == "" {

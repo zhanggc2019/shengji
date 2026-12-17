@@ -39,8 +39,12 @@ type Meeting struct {
 	Duration             float64               `json:"duration"`
 	Recording            string                `json:"recording"`
 	DualTrack            bool                  `json:"dual_track,omitempty"`
+	LiveCount            int                   `json:"live_count,omitempty"`
+	LiveIncomplete       bool                  `json:"live_incomplete,omitempty"`
+	AfterRecording       string                `json:"after_recording,omitempty"`
 	Marks                []recordingMark       `json:"marks,omitempty"`
 	CanUndoEdit          bool                  `json:"can_undo_edit,omitempty"`
+	RestoreJob           int64                 `json:"restore_job,omitempty"`
 	Segments             []Segment             `json:"segments"`
 	TranscriptionSource  *TranscriptionSource  `json:"transcription_source,omitempty"`
 	TranscriptionMetrics *TranscriptionMetrics `json:"transcription_metrics,omitempty"`
@@ -90,22 +94,24 @@ type Job struct {
 
 // Settings stores model connection details that can be shown in the browser.
 type Settings struct {
-	ASRProvider   string `json:"asr_provider"`
-	ASRModelDir   string `json:"asr_model_dir"`
-	ASRURL        string `json:"asr_url"`
-	ASRModel      string `json:"asr_model"`
-	LLMURL        string `json:"llm_url"`
-	LLMModel      string `json:"llm_model"`
-	Provider      string `json:"provider"`
-	Diarize       bool   `json:"diarize,omitempty"`
-	MeetingWatch  bool   `json:"meeting_watch,omitempty"`
-	SummaryPrompt string `json:"summary_prompt,omitempty"`
-	speakerModel  string
-	asrTrack      string
-	asrKey        string
-	asrThreads    int
-	asrProgress   func(transcript.Progress)
-	summaryKey    string
+	ASRProvider    string `json:"asr_provider"`
+	ASRModelDir    string `json:"asr_model_dir"`
+	ASRURL         string `json:"asr_url"`
+	ASRModel       string `json:"asr_model"`
+	LLMURL         string `json:"llm_url"`
+	LLMModel       string `json:"llm_model"`
+	Provider       string `json:"provider"`
+	Diarize        bool   `json:"diarize,omitempty"`
+	MeetingWatch   bool   `json:"meeting_watch,omitempty"`
+	AfterRecording string `json:"after_recording"`
+	SummaryPrompt  string `json:"summary_prompt,omitempty"`
+	speakerModel   string
+	vadModel       string
+	asrTrack       string
+	asrKey         string
+	asrThreads     int
+	asrProgress    func(transcript.Progress)
+	summaryKey     string
 }
 
 // App owns a database, one recorder, and the workers for the persistent job queue.
@@ -118,6 +124,7 @@ type App struct {
 	asrSlot        chan struct{}
 	asrThreads     int
 	transcriptions transcriptionRuns
+	jobCancels     sync.Map // jobRef -> context.CancelFunc for active provider calls
 	ctx            context.Context
 	cancel         context.CancelFunc
 	done           chan struct{}
@@ -126,8 +133,10 @@ type App struct {
 	revision       atomic.Uint64
 	mu             sync.Mutex
 	recording      *recording
+	stopping       atomic.Pointer[RecorderStatus]
 	preview        *audioPreview
 	live           atomic.Pointer[liveView]
+	openDecoder    func(context.Context, string) (captionDecoder, func(), error)
 	closeOnce      sync.Once
 	modelMu        sync.Mutex
 	modelDownloads map[string]localModelStatus
@@ -164,8 +173,21 @@ CREATE TABLE IF NOT EXISTS recording_marks (
 	seconds REAL NOT NULL, note TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS marks_by_meeting ON recording_marks(meeting_id, seconds);
+CREATE TABLE IF NOT EXISTS recording_plans (
+	meeting_id TEXT PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
+	action TEXT NOT NULL, config TEXT NOT NULL, incomplete INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS live_lines (
+	meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+	start_sample INTEGER NOT NULL, source TEXT NOT NULL, end_sample INTEGER NOT NULL,
+	text TEXT NOT NULL, partial INTEGER NOT NULL, PRIMARY KEY(meeting_id,start_sample,source)
+);
 CREATE TABLE IF NOT EXISTS transcript_undo (
 	meeting_id TEXT PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE, segments TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS transcript_backup (
+	meeting_id TEXT PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
+	job_id INTEGER NOT NULL, segments TEXT NOT NULL, summary TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS summary_templates (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, prompt TEXT NOT NULL);
 
@@ -210,6 +232,7 @@ func Open(root string, capture Capture, ai AI) (*App, error) {
 		transcriptions: transcriptionRuns{active: make(map[int64]transcriptionRun)},
 	}
 	a.modelDownloads = make(map[string]localModelStatus)
+	a.openDecoder = a.liveDecoder
 	a.modelUsers = make(map[string]int)
 	if a.ai == nil {
 		a.ai = &HTTPAI{}
@@ -345,13 +368,16 @@ func (a *App) getMeeting(id string) (Meeting, error) {
 	var audioSeconds sql.NullFloat64
 	var elapsed sql.NullInt64
 	err = tx.QueryRow(`SELECT m.id,m.title,m.mode,m.notes,m.created_at,m.audio,m.duration,m.recording,m.segments,m.summary,
-		COALESCE(source.config,''),source.audio_seconds,source.elapsed_ms,COALESCE(g.group_id,'')
+		COALESCE(source.config,''),source.audio_seconds,source.elapsed_ms,COALESCE(g.group_id,''),
+		(SELECT COUNT(*) FROM live_lines WHERE meeting_id=m.id),COALESCE(plan.incomplete,0),COALESCE(plan.action,''),
+		COALESCE((SELECT job_id FROM transcript_backup WHERE meeting_id=m.id),0)
 		FROM meetings m LEFT JOIN meeting_memberships g ON g.meeting_id=m.id
+		LEFT JOIN recording_plans plan ON plan.meeting_id=m.id
 		LEFT JOIN jobs source ON source.id=(SELECT id FROM jobs
 			WHERE meeting_id=m.id AND kind='transcription' AND state='completed' ORDER BY id DESC LIMIT 1)
 		WHERE m.id=?`, id).
 		Scan(&m.ID, &m.Title, &m.Mode, &m.Notes, &m.CreatedAt, &m.audio, &m.Duration, &m.Recording, &raw, &m.Summary,
-			&sourceConfig, &audioSeconds, &elapsed, &m.GroupID)
+			&sourceConfig, &audioSeconds, &elapsed, &m.GroupID, &m.LiveCount, &m.LiveIncomplete, &m.AfterRecording, &m.RestoreJob)
 	if err != nil {
 		return m, err
 	}

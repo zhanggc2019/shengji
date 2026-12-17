@@ -84,7 +84,7 @@ function startCompanion() {
     const last = live?.lines?.at(-1);
     const text = last ? (last.source === "mic" ? "本地" : "系统") + "  " + last.text : "等待说话…";
     message(feedback || recording?.warning || recording?.error ||
-      (recording?.state === "paused" ? "已暂停录音" : !live ? "录音中 · 未开启实时字幕" :
+      (recording?.state === "stopping" ? "正在保存录音…" : recording?.state === "paused" ? "已暂停录音" : !live ? "录音中 · 未开启实时字幕" :
         live.state === "ready" && last ? text : live.message || text));
   }
   // action uses the current server-side recording ID instead of a library selection.
@@ -123,7 +123,7 @@ function startCompanion() {
       $("float-mic").value = recording.mic_peak || 0;
       $("float-system").value = recording.system_peak || 0;
       $("float-pause").textContent = recording.state === "paused" ? "继续" : "暂停";
-      $("float-mark").disabled = $("float-pause").disabled = recording.state === "error";
+      $("float-mark").disabled = $("float-pause").disabled = ["error", "stopping"].includes(recording.state);
       if (update.live || previous?.state !== recording.state || previous?.warning !== recording.warning) renderText();
     };
     ws.onclose = () => {

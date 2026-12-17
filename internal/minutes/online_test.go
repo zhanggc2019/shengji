@@ -5,11 +5,65 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// TestQuickLive verifies startup, setup failures and repeated shortcuts without using audio hardware.
+func TestQuickLive(t *testing.T) {
+	const endpoint = "/api/audio/live"
+	worker := filepath.Join(t.TempDir(), "fixture.exe")
+	unavailable := func(context.Context, CaptureOptions, chan<- error, func([]int16, []int16) error) error {
+		return errors.New("麦克风不可用")
+	}
+	app, err := Open(t.TempDir(), unavailable, &HTTPAI{NativeASR: worker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	h := app.Handler(nil, false)
+	opts := CaptureOptions{SystemAudio: true}
+	call(t, h, "POST", endpoint, opts, 501)
+	// A placeholder lets preflight succeed while the decoder itself cannot run.
+	if err := os.WriteFile(worker, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if body := call(t, h, "POST", endpoint, opts, 409); !bytes.Contains(body, []byte("sensevoice_required")) {
+		t.Fatalf("missing setup action: %s", body)
+	}
+	writeLocalModelFixture(t, app.managedModelDir("sensevoice"))
+	call(t, h, "POST", endpoint, opts, 500)
+	if list, err := app.listMeetings("", "", 50, 0); err != nil || len(list) != 0 {
+		t.Fatalf("unsuccessful quick start left a record: %+v %v", list, err)
+	}
+	samples := make(chan func([]int16, []int16) error, 1)
+	app.capture = fakeCapture(samples)
+	started := call(t, h, "POST", endpoint, opts, 201)
+	view := app.liveRecording()
+	live := app.live.Load()
+	if !view.SystemAudio || view.SystemOnly || live == nil || live.MeetingID != view.MeetingID || !bytes.Contains(started, []byte(view.MeetingID)) {
+		t.Fatalf("missing live session: %s %+v %+v", started, view, live)
+	}
+	if err := (<-samples)(make([]int16, sampleRate), make([]int16, sampleRate)); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/meetings/" + view.MeetingID
+	call(t, h, "POST", path+"/record/pause", nil, 200)
+	repeated := call(t, h, "POST", endpoint, CaptureOptions{}, 200)
+	if !bytes.Equal(started, repeated) || app.liveRecording().State != "paused" {
+		t.Fatalf("repeated shortcut changed recording: %s", repeated)
+	}
+	call(t, h, "POST", path+"/record/stop", nil, 200)
+	m := getMeeting(t, h, path)
+	if !m.HasAudio || !m.DualTrack || m.Mode != modeMeeting || !strings.HasPrefix(m.Title, "实时转录") {
+		t.Fatalf("unexpected saved recording: %+v", m)
+	}
+}
 
 // TestMeetingMarks verifies that pauses, playback marks and meeting changes use the correct clock.
 func TestMeetingMarks(t *testing.T) {

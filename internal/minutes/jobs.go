@@ -92,6 +92,16 @@ func (a *App) runNextJob(kind string) error {
 
 // runJob validates the provider result before replacing any existing transcript or summary.
 func (a *App) runJob(job Job) error {
+	ctx, cancel := context.WithCancel(a.ctx)
+	defer cancel()
+	key := jobRef{job.MeetingID, job.ID}
+	a.jobCancels.Store(key, cancel)
+	defer a.jobCancels.Delete(key)
+	// A queued request can be cancelled after claim but before the worker registers its context.
+	var running bool
+	if err := a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=? AND meeting_id=? AND state='running')", job.ID, job.MeetingID).Scan(&running); err != nil || !running {
+		return err
+	}
 	m, err := a.getMeeting(job.MeetingID)
 	var segments []Segment
 	var summary string
@@ -99,6 +109,7 @@ func (a *App) runJob(job Job) error {
 		var config Settings
 		if job.config == "" {
 			config, err = a.settings()
+			config.AfterRecording = ""
 			if err == nil {
 				var snapshot []byte
 				snapshot, err = json.Marshal(config)
@@ -120,7 +131,7 @@ func (a *App) runJob(job Job) error {
 				}
 				config.asrProgress = func(progress transcript.Progress) { a.transcriptions.update(job.ID, progress) }
 				var elapsed int64
-				segments, elapsed, err = a.transcribeMeeting(a.ctx, config, m, job.Language)
+				segments, elapsed, err = a.transcribeMeeting(ctx, config, m, job.Language)
 				job.TranscriptionMetrics = &TranscriptionMetrics{AudioSeconds: m.Duration, ElapsedMS: elapsed}
 				if m.Mode == modeTranscript {
 					for i := range segments {
@@ -137,7 +148,7 @@ func (a *App) runJob(job Job) error {
 				if err != nil {
 					break
 				}
-				summary, err = a.ai.Summarize(a.ctx, config, m.Segments)
+				summary, err = a.ai.Summarize(ctx, config, m.Segments)
 				if err == nil && summary == "" {
 					err = errors.New("模型没有返回摘要")
 				}
@@ -147,11 +158,11 @@ func (a *App) runJob(job Job) error {
 		}
 	}
 	if a.ctx.Err() != nil {
-		_, err = a.db.Exec("UPDATE jobs SET state='queued' WHERE id=?", job.ID)
+		_, err = a.db.Exec("UPDATE jobs SET state='queued' WHERE id=? AND meeting_id=? AND state='running'", job.ID, job.MeetingID)
 		return err
 	}
 	if err != nil {
-		_, updateErr := a.db.Exec("UPDATE jobs SET state='failed',error=? WHERE id=?", err.Error(), job.ID)
+		_, updateErr := a.db.Exec("UPDATE jobs SET state='failed',error=? WHERE id=? AND meeting_id=? AND state='running'", err.Error(), job.ID, job.MeetingID)
 		return updateErr
 	}
 	return a.commitJob(job, segments, summary)
@@ -164,7 +175,24 @@ func (a *App) commitJob(job Job, segments []Segment, summary string) error {
 		return err
 	}
 	defer tx.Rollback()
+	// The transaction owns the result only if cancellation has not already won.
+	var seconds, elapsed any
+	if metrics := job.TranscriptionMetrics; metrics != nil {
+		seconds, elapsed = metrics.AudioSeconds, metrics.ElapsedMS
+	}
+	result, err := tx.Exec("UPDATE jobs SET state='completed',error='',config=?,audio_seconds=?,elapsed_ms=? WHERE id=? AND meeting_id=? AND state='running'",
+		job.config, seconds, elapsed, job.ID, job.MeetingID)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
 	if job.Kind == "transcription" {
+		if _, err = tx.Exec(`INSERT OR REPLACE INTO transcript_backup(meeting_id,job_id,segments,summary)
+			SELECT id,?,segments,summary FROM meetings WHERE id=? AND segments!='[]'`, job.ID, job.MeetingID); err != nil {
+			return err
+		}
 		var data []byte
 		data, err = json.Marshal(segments)
 		if err == nil {
@@ -179,13 +207,21 @@ func (a *App) commitJob(job Job, segments []Segment, summary string) error {
 	if err != nil {
 		return err
 	}
-	var seconds, elapsed any
-	if metrics := job.TranscriptionMetrics; metrics != nil {
-		seconds, elapsed = metrics.AudioSeconds, metrics.ElapsedMS
+	// Complete the first job before inserting its successor under the one-active-job constraint.
+	if job.Kind == "transcription" {
+		var cfg Settings
+		if err = json.Unmarshal([]byte(job.config), &cfg); err != nil {
+			return err
+		}
+		if cfg.AfterRecording == "summary" {
+			if _, err = tx.Exec(`INSERT INTO jobs(meeting_id,kind,config)
+				SELECT id,'summary',? FROM meetings WHERE id=? AND mode='meeting'`, job.config, job.MeetingID); err != nil {
+				return err
+			}
+		}
 	}
-	if _, err = tx.Exec("UPDATE jobs SET state='completed',error='',config=?,audio_seconds=?,elapsed_ms=? WHERE id=?",
-		job.config, seconds, elapsed, job.ID); err != nil {
-		return err
+	if err = tx.Commit(); err == nil {
+		a.notify()
 	}
-	return tx.Commit()
+	return err
 }

@@ -102,7 +102,7 @@ func (a *App) publishWAV(id, state string) error {
 				err = errors.Join(err, removeErr)
 			}
 		}
-		_, updateErr := a.db.Exec("UPDATE meetings SET recording='error' WHERE id=?", id)
+		updateErr := a.commitRecording(id, "error", "", 0)
 		return errors.Join(err, updateErr)
 	}
 	if err != nil {
@@ -114,8 +114,7 @@ func (a *App) publishWAV(id, state string) error {
 			state = "recovered"
 		}
 	}
-	_, err = a.db.Exec("UPDATE meetings SET recording=?,audio=?,duration=? WHERE id=?", state, filepath.Base(paths[0]), float64(size)/(sampleRate*2), id)
-	return err
+	return a.commitRecording(id, state, filepath.Base(paths[0]), size/2)
 }
 
 // deleteRecording stages all source files and restores them together if the SQL delete fails.

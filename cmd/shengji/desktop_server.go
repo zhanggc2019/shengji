@@ -2,7 +2,11 @@
 
 package main
 
-import "context"
+import (
+	"context"
+
+	"github.com/zhanggc2019/shengji/internal/minutes"
+)
 
 type desktopSession struct{}
 
@@ -10,7 +14,7 @@ type desktopSession struct{}
 func newDesktopSession(_ string) (*desktopSession, error) { return &desktopSession{}, nil }
 
 // run leaves the headless build running until the local service is stopped.
-func (*desktopSession) run(ctx context.Context, _ string, _ []byte) error {
+func (*desktopSession) run(ctx context.Context, _ string, _ []byte, _ *minutes.App) error {
 	<-ctx.Done()
 	return nil
 }

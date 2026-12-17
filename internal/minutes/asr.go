@@ -273,6 +273,9 @@ func (p *HTTPAI) transcribeLocal(ctx context.Context, c Settings, path, language
 	cmd := exec.CommandContext(ctx, exe, args...)
 	hideNativeConsole(cmd)
 	// Older external workers ignore these environment options and keep their existing output protocol.
+	if c.vadModel != "" {
+		cmd.Env = append(cmd.Environ(), "SHENGJI_ASR_VAD="+c.vadModel)
+	}
 	if c.asrTrack != "" {
 		cmd.Env = append(cmd.Environ(), "SHENGJI_ASR_TRACK="+c.asrTrack)
 	}
