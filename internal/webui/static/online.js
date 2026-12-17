@@ -148,6 +148,7 @@ function renderDraftStatus(meeting) {
   const status = $("draft-status");
   const active = ["recording", "paused"].includes(meeting.recording);
   const draft = meeting.live_count && !meeting.transcription_source;
+  $("transcript").classList.toggle("live-draft", Boolean(draft));
   const details = [];
   if (draft) details.push("实时初稿 · 已保存 " + meeting.live_count + " 段");
   if (meeting.live_incomplete && !meeting.transcription_source) details.push("字幕可能不完整，可用录音重新转录");

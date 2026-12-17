@@ -127,10 +127,11 @@ main { position: relative; }
 }
 #captions { margin-bottom: 16px; padding: 16px 0; border-bottom: 1px solid var(--line); }
 #captions header { margin-bottom: 12px; }
-#caption-lines p { display: flex; align-items: baseline; gap: 12px; padding: 6px 0; font-size: var(--reading-size); line-height: 1.6; }
+#caption-lines p { display: flex; align-items: baseline; gap: 12px; padding: 3px 0; font-size: var(--reading-size); line-height: 1.6; }
 #caption-lines strong { font-size: 14px; flex: none; color: var(--tint-ink); }
 #caption-lines span { overflow-wrap: anywhere; }
 #caption-lines small { font-size: 12px; flex: none; }
+#transcript.live-draft .segment { padding-block: 5px; margin-bottom: 2px; }
 #draft-status, #live-review, #draft-review { color: var(--tint-ink); font-size: 14px; }
 #job-control { justify-content: space-between; flex-wrap: wrap; margin-bottom: 8px; }
 #cancel-job { font-size: 14px; color: var(--tint-ink); }
