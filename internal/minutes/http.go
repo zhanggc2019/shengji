@@ -455,7 +455,17 @@ func (a *App) audio(w http.ResponseWriter, r *http.Request) {
 func serveASRProfiles(w http.ResponseWriter, r *http.Request) { respond(w, 200, asrProfiles) }
 
 // serveSummaryProfiles lists built-in summary providers without exposing credentials.
-func serveSummaryProfiles(w http.ResponseWriter, _ *http.Request) { respond(w, 200, summaryProfiles) }
+func serveSummaryProfiles(w http.ResponseWriter, _ *http.Request) {
+	type profileView struct {
+		SummaryProfile
+		FixedEndpoint bool `json:"fixed_endpoint"`
+	}
+	profiles := make([]profileView, 0, len(summaryProfiles))
+	for _, profile := range summaryProfiles {
+		profiles = append(profiles, profileView{profile, profile.url != ""})
+	}
+	respond(w, http.StatusOK, profiles)
+}
 
 // getSettings exposes model settings and credential status without returning secrets.
 func (a *App) getSettings(w http.ResponseWriter, r *http.Request) {
@@ -486,6 +496,7 @@ func (a *App) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	config := input.Settings
 	config.SummaryPrompt = ""
+	config.LLMModel = strings.TrimSpace(config.LLMModel)
 	if profile, ok := summaryProfile(config.Provider); ok && profile.url != "" {
 		config.LLMURL = ""
 	}

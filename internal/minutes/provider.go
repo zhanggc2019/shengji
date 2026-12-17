@@ -14,8 +14,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"github.com/zhanggc2019/shengji/internal/configenv"
 )
 
 const chunkRunes = 6000
@@ -52,13 +50,14 @@ func validateSettings(c Settings) error {
 	if !ok {
 		return errors.New("请选择摘要服务")
 	}
-	var addresses []string
-	if profile.url == "" {
-		addresses = append(addresses, c.LLMURL)
+	if err := profile.validateBase(c.LLMURL); err != nil {
+		return err
 	}
 	switch c.ASRProvider {
 	case "openai", "groq":
-		addresses = append(addresses, c.ASRURL)
+		if !validProviderBase(c.ASRURL) {
+			return errors.New("服务地址须为 http:// 或 https:// 的基础地址")
+		}
 	case "sherpa":
 		if _, ok := localModelSources[c.ASRModel]; !ok || c.ASRModel == "campplus" {
 			return errors.New("请选择受支持的本机转录模型")
@@ -66,17 +65,16 @@ func validateSettings(c Settings) error {
 	default:
 		return errors.New("请选择转录服务")
 	}
-	for _, address := range addresses {
-		parsed, err := url.Parse(strings.TrimSpace(address))
-		if err != nil || parsed.Hostname() == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") ||
-			parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
-			return errors.New("服务地址须为 http:// 或 https:// 的基础地址")
-		}
-	}
 	if strings.TrimSpace(c.ASRModel) == "" || strings.TrimSpace(c.LLMModel) == "" || len(c.ASRModel) > 200 || len(c.LLMModel) > 200 {
 		return errors.New("模型名称不能为空或超过 200 字节")
 	}
 	return nil
+}
+
+func validProviderBase(address string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(address))
+	return err == nil && parsed.Hostname() != "" && (parsed.Scheme == "https" || parsed.Scheme == "http") &&
+		parsed.User == nil && parsed.RawQuery == "" && !parsed.ForceQuery && parsed.Fragment == ""
 }
 
 // endpoint avoids duplicating /v1 when the user enters a full provider base URL.
@@ -240,16 +238,9 @@ func (p *HTTPAI) summaryRequest(ctx context.Context, c Settings, prompt string) 
 	if !ok {
 		return nil, errors.New("未知摘要服务")
 	}
-	key := c.summaryKey
-	if key == "" {
-		if profile.KeyEnv == "" {
-			key = p.LLMKey
-		} else {
-			key = strings.TrimSpace(configenv.Get(profile.KeyEnv))
-			if key == "" {
-				return nil, fmt.Errorf("请在「模型设置」填写 %s 的 API Key", profile.Name)
-			}
-		}
+	key, err := profile.apiKey(c.summaryKey, p.LLMKey)
+	if err != nil {
+		return nil, err
 	}
 	payload := map[string]any{"model": c.LLMModel, "messages": []map[string]string{{"role": "user", "content": prompt}}}
 	switch c.Provider {

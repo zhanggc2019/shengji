@@ -126,7 +126,11 @@ ffmpeg -i .\meeting.mp3 -ac 1 -ar 16000 -c:a pcm_s16le .\meeting.wav
 | OpenAI 兼容 | `gpt-transcribe` | `whisper-1` 可返回字词时间戳，`gpt-4o-transcribe-diarize` 可返回带发言人的片段。 |
 | Groq | `whisper-large-v3-turbo` | 请求片段和字词时间戳。 |
 
-云端纪要可选 DeepSeek、智谱、硅基流动或 OpenAI 兼容服务，单独填写「摘要 API Key」。纪要服务会收到模板要求与转录原文。本机转录搭配云端纪要时，也会发送这些文字。
+云端纪要可选 DeepSeek、智谱、硅基流动、阿里云百炼、火山方舟、TokenPlus 或 OpenAI 兼容服务，单独填写「摘要 API Key」。纪要服务会收到模板要求与转录原文。本机转录搭配云端纪要时，也会发送这些文字。
+
+在本机打开「模型设置 → AI 纪要」，可以点击「刷新模型列表」选择模型，也可以直接填写摘要模型的完整 ID。Ollama 列出该服务地址上已安装的模型。阿里云百炼可填写控制台提供的业务空间 OpenAI 兼容地址，火山方舟也接受推理接入点 ID。选择或填写后点击「保存」。
+
+TokenPlus 使用 [tokenplus.cn 项目空间](https://www.tokenplus.cn/workspace) 创建的 API Key。刷新后显示该项目可用的文本模型，也可从模型广场复制完整的模型标识。
 
 密钥按服务和接口地址加密保存，可在桌面端或服务主机的本机工作台管理。修改设置时留空可保留已保存的密钥。Windows 密钥绑定当前用户，迁移会议库后如遇到解密提示，可重新填写。
 

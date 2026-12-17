@@ -459,7 +459,7 @@ dialog input:read-only:not([type="checkbox"]):not([type="file"]) { background: v
 .settings-content fieldset { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 8px; min-inline-size: 0; margin: 0; padding: 12px 0 0; border: none; }
 #credentials-notice { grid-column: 1 / -1; }
 #asr-local-settings { display: grid; gap: 8px; min-inline-size: 0; }
-#asr-model-download { justify-self: start; }
+#asr-model-download, #llm-model-refresh { justify-self: start; }
 .model-status-line { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 #asr-model-remove { flex: none; padding: 2px 8px; min-height: 32px; border: 1px solid var(--line); }
 .settings-content legend { width: 100%; padding: 0 0 10px; border-bottom: 1px solid var(--line); font-size: 17px; font-weight: 650; }

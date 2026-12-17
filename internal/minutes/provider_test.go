@@ -65,22 +65,24 @@ func TestHTTPProviders(t *testing.T) {
 
 // TestSummaryPresets checks fixed vendor routing, model selection and credential isolation.
 func TestSummaryPresets(t *testing.T) {
-	for _, vendor := range []struct{ id, url, env string }{
-		{"deepseek", "https://api.deepseek.com/chat/completions", "SHENGJI_DEEPSEEK_API_KEY"},
-		{"zhipu", "https://open.bigmodel.cn/api/paas/v4/chat/completions", "SHENGJI_ZHIPU_API_KEY"},
-		{"siliconflow", "https://api.siliconflow.cn/v1/chat/completions", "SHENGJI_SILICONFLOW_API_KEY"},
+	for _, vendor := range []struct{ id, base, url, env string }{
+		{"deepseek", "http://other.example/v1", "https://api.deepseek.com/chat/completions", "SHENGJI_DEEPSEEK_API_KEY"},
+		{"zhipu", "http://other.example/v1", "https://open.bigmodel.cn/api/paas/v4/chat/completions", "SHENGJI_ZHIPU_API_KEY"},
+		{"siliconflow", "http://other.example/v1", "https://api.siliconflow.cn/v1/chat/completions", "SHENGJI_SILICONFLOW_API_KEY"},
+		{"bailian", "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions", "SHENGJI_BAILIAN_API_KEY"},
+		{"ark", "http://other.example/v1", "https://ark.cn-beijing.volces.com/api/v3/chat/completions", "SHENGJI_ARK_API_KEY"},
+		{"tokenplus", "http://other.example/v1", "https://api.tokenplus.cn/v1/chat/completions", "SHENGJI_TOKENPLUS_API_KEY"},
 	} {
 		t.Run(vendor.id, func(t *testing.T) {
 			profile, ok := summaryProfile(vendor.id)
-			if !ok || len(profile.Models) < 2 || profile.KeyEnv != vendor.env {
-				t.Fatalf("missing choices for %s", vendor.id)
+			if !ok || profile.KeyEnv != vendor.env {
+				t.Fatalf("missing preset for %s", vendor.id)
 			}
 			config := defaultSettings
-			config.Provider, config.LLMModel = vendor.id, profile.Models[1]
+			config.Provider, config.LLMURL, config.LLMModel = vendor.id, vendor.base, "custom-summary-model"
 			if err := validateSettings(config); err != nil {
 				t.Fatal(err)
 			}
-			config.LLMURL = "http://other.example/v1"
 			client := &HTTPAI{LLMKey: "legacy-key"}
 			t.Setenv(vendor.env, "")
 			if _, err := client.summaryRequest(t.Context(), config, "摘要"); err == nil || !strings.Contains(err.Error(), "模型设置") {

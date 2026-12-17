@@ -39,6 +39,7 @@ let updateTimer;
 const appUpdate = {supported: false, checked: false, checking: false, release: null, currentNotes: null, error: "", native: null, pending: false, restart: false};
 let modelStatusTimer;
 let modelStatusRequest = 0;
+let summaryModelsRequest = 0;
 const state = {
   id: "", meeting: null, list: [], query: "", page: 0, revision: -1, listVersion: 0,
   hasMeetings: false,
@@ -1004,36 +1005,62 @@ function updateASRSettings(usePreset) {
   updateKeyField("asr");
 }
 
-// updateSummarySettings switches from manual endpoint inputs to preset model choices.
-function updateSummarySettings(usePreset) {
+// updateSummarySettings restores the model and address for the selected service.
+function updateSummarySettings(changedProvider) {
   const profile = state.summaryProfiles.find((entry) => entry.id === $("provider").value);
   if (!profile) return;
-  const preset = Boolean(profile.models?.length);
   const url = $("llm-url");
   const model = $("llm-model");
-  const picker = $("llm-preset-model");
-  const wasPreset = !picker.hidden;
-  url.hidden = url.disabled = $("llm-url-label").hidden = preset;
-  url.required = !preset;
-  model.hidden = preset;
-  model.required = !preset;
-  picker.hidden = picker.disabled = !preset;
-  $("llm-model-label").htmlFor = preset ? "llm-preset-model" : "llm-model";
-  if (preset) {
-    const choices = [...profile.models];
-    if (!usePreset && model.value && !choices.includes(model.value)) choices.push(model.value);
-    picker.replaceChildren(...choices.map((name) => {
-      const option = elem("option", name);
-      option.value = name;
-      return option;
-    }));
-    picker.value = usePreset ? choices[0] : model.value || choices[0];
-    model.value = picker.value;
-  } else if (usePreset && wasPreset) {
-    url.value = profile.id === "ollama" ? "http://127.0.0.1:11434" : "";
-    model.value = profile.id === "ollama" ? "qwen3:8b" : "";
+  const saved = state.savedModelSettings;
+  url.hidden = url.disabled = $("llm-url-label").hidden = profile.fixed_endpoint;
+  url.required = !profile.fixed_endpoint;
+  $("bailian-url-hint").hidden = profile.id !== "bailian";
+  if (changedProvider) {
+    const restore = saved.provider === profile.id;
+    url.value = restore ? saved.llm_url : profile.base_url || "";
+    model.value = restore ? saved.llm_model : profile.default_model || "";
   }
+  model.placeholder = profile.id === "ark" ? "填写模型 ID 或推理接入点 ID" : "填写模型 ID";
+  $("llm-model-refresh").hidden = !saved.credentials?.can_manage;
+  resetSummaryModels();
   updateKeyField("llm");
+}
+
+function resetSummaryModels() {
+  summaryModelsRequest++;
+  $("llm-model-refresh").disabled = false;
+  $("llm-model-choices").hidden = true;
+  $("llm-remote-model").replaceChildren();
+  $("llm-model-status").textContent = "";
+}
+
+async function refreshSummaryModels() {
+  const url = $("llm-url");
+  if (!url.disabled && !url.reportValidity()) return;
+  const request = ++summaryModelsRequest;
+  const refresh = $("llm-model-refresh");
+  const status = $("llm-model-status");
+  const config = {provider: $("provider").value};
+  if (!url.disabled) config.llm_url = url.value.trim();
+  const key = $("llm-api-key").value.trim();
+  if ($("llm-clear-key").checked) config.llm_api_key = "";
+  else if (key) config.llm_api_key = key;
+  refresh.disabled = true;
+  status.textContent = "正在获取模型列表…";
+  try {
+    const models = await api("/api/summary/models", "POST", config);
+    if (request !== summaryModelsRequest) return;
+    const picker = $("llm-remote-model");
+    picker.replaceChildren(new Option("选择模型", ""), ...models.map(id => new Option(id, id)));
+    const selected = $("llm-model").value;
+    picker.value = models.includes(selected) ? selected : "";
+    $("llm-model-choices").hidden = models.length === 0;
+    status.textContent = models.length ? `已获取 ${models.length} 个模型` : "服务未返回模型，可手动填写模型 ID。";
+  } catch (error) {
+    if (request === summaryModelsRequest) status.textContent = error.message + "。可手动填写模型 ID。";
+  } finally {
+    if (request === summaryModelsRequest) refresh.disabled = false;
+  }
 }
 
 // Show saved status for the current service without putting a stored key into the form.
@@ -1634,14 +1661,25 @@ function wireEvents() {
   $("asr-model-download").onclick = () => void refreshLocalModel(true);
   $("asr-model-remove").onclick = confirmModelRemoval;
   $("provider").onchange = () => updateSummarySettings(true);
-  $("llm-preset-model").onchange = (event) => { $("llm-model").value = event.target.value; };
+  $("llm-model-refresh").onclick = () => void refreshSummaryModels();
+  $("llm-remote-model").onchange = (event) => {
+    if (event.target.value) $("llm-model").value = event.target.value;
+  };
+  $("llm-model").oninput = () => {
+    const picker = $("llm-remote-model");
+    if (picker.value !== $("llm-model").value) picker.value = "";
+  };
+  $("llm-api-key").oninput = resetSummaryModels;
   for (const kind of ["asr", "llm"]) {
-    $(kind + "-url").oninput = () => updateKeyField(kind);
-    $(kind + "-clear-key").onchange = () => updateKeyField(kind);
+    $(kind + "-url").oninput = $(kind + "-clear-key").onchange = () => {
+      updateKeyField(kind);
+      if (kind === "llm") resetSummaryModels();
+    };
   }
   $("settings-dialog").addEventListener("close", () => {
     clearTimeout(modelStatusTimer);
     modelStatusRequest++;
+    resetSummaryModels();
     for (const kind of ["asr", "llm"]) {
       $(kind + "-api-key").value = "";
       $(kind + "-clear-key").checked = false;

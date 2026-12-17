@@ -612,8 +612,14 @@
       <label for="provider">摘要服务</label><select id="provider" name="provider"></select>
       <p id="summary-legacy" class="field-hint" hidden>原摘要服务已从列表移除。保存后将使用下方配置，原服务的密钥会保留。</p>
       <label id="llm-url-label" for="llm-url">摘要服务地址</label><input id="llm-url" name="llm_url" type="url" required>
-      <label id="llm-model-label" for="llm-model">摘要模型</label><input id="llm-model" name="llm_model" required>
-      <select id="llm-preset-model" hidden disabled></select>
+      <p id="bailian-url-hint" class="field-hint" hidden>使用百炼业务空间的 OpenAI 兼容地址可刷新该空间的模型。</p>
+      <label for="llm-model">摘要模型</label><input id="llm-model" name="llm_model" required maxlength="200" autocomplete="off" spellcheck="false">
+      <button id="llm-model-refresh" type="button" hidden>刷新模型列表</button>
+      <div id="llm-model-choices" class="model-key-field" hidden>
+        <label for="llm-remote-model">可用模型</label>
+        <select id="llm-remote-model"></select>
+      </div>
+      <p id="llm-model-status" class="field-hint" role="status"></p>
       <div id="llm-key-field" class="model-key-field" hidden>
         <label for="llm-api-key">摘要 API Key</label>
         <input id="llm-api-key" name="llm_api_key" type="password" maxlength="4096" autocomplete="new-password" spellcheck="false" placeholder="填写摘要服务的 API Key" aria-describedby="llm-key-help">

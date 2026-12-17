@@ -291,19 +291,62 @@ func checkModelChoices(t *testing.T, page pw.Page) {
 	must(t, role(dialog, "button", "取消", true).Click())
 }
 
-// checkSummaryChoices verifies that each cloud preset saves its model and write-only API key.
+// checkSummaryChoices verifies discovery, manual entry and write-only cloud credentials.
 func checkSummaryChoices(t *testing.T, page pw.Page, url string) {
-	must(t, expect(page.Locator("#provider option")).ToHaveText([]string{"Ollama", "DeepSeek", "智谱", "硅基流动", "OpenAI 兼容"}))
-	for _, entry := range []struct{ provider, model string }{
-		{"deepseek", "deepseek-v4-pro"}, {"zhipu", "glm-5.3"}, {"siliconflow", "deepseek-ai/DeepSeek-V3"},
+	must(t, expect(page.Locator("#provider option")).ToHaveText([]string{"Ollama", "DeepSeek", "智谱", "硅基流动", "阿里云百炼", "火山方舟", "TokenPlus", "OpenAI 兼容"}))
+	const modelsRoute = "**/api/summary/models"
+	var failed atomic.Bool
+	must(t, page.Route(modelsRoute, func(route pw.Route) {
+		payload, err := route.Request().PostData()
+		var config struct {
+			Provider string `json:"provider"`
+			Key      string `json:"llm_api_key"`
+		}
+		if err != nil || json.Unmarshal([]byte(payload), &config) != nil || config.Key != "fixture-"+config.Provider {
+			t.Error("model discovery did not use the draft provider credentials")
+		}
+		status, body := http.StatusOK, `["catalog/new-model"]`
+		if config.Provider == "siliconflow" && !failed.Swap(true) {
+			status, body = http.StatusBadGateway, `{"error":"暂时无法连接模型服务"}`
+		}
+		if err := route.Fulfill(pw.RouteFulfillOptions{Status: pw.Int(status), ContentType: pw.String("application/json"), Body: body}); err != nil {
+			t.Errorf("summary model fixture: %v", err)
+		}
+	}))
+	defer page.Unroute(modelsRoute)
+	for _, entry := range []struct{ provider, base, model string }{
+		{"deepseek", "", "deepseek-v4-pro"},
+		{"zhipu", "", "glm-5.4"},
+		{"siliconflow", "", "publisher/custom-model"},
+		{"bailian", "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "qwen3.8-max"},
+		{"tokenplus", "", "publisher/custom-model"},
+		{"ark", "", "ep-fixture"},
 	} {
 		dialog := openSettings(t, page)
 		selectValue(t, dialog.GetByLabel("摘要服务", pw.LocatorGetByLabelOptions{Exact: pw.Bool(true)}), entry.provider)
-		must(t, expect(dialog.GetByLabel("摘要服务地址")).ToBeHidden())
+		address := dialog.GetByLabel("摘要服务地址")
+		if entry.base == "" {
+			must(t, expect(address).ToBeHidden())
+		} else {
+			must(t, address.Fill(entry.base))
+		}
 		key := dialog.GetByLabel("摘要 API Key")
 		must(t, expect(key).ToHaveAttribute("type", "password"))
 		must(t, key.Fill("fixture-"+entry.provider))
-		selectValue(t, dialog.GetByLabel("摘要模型", pw.LocatorGetByLabelOptions{Exact: pw.Bool(true)}), entry.model)
+		model := dialog.GetByLabel("摘要模型", pw.LocatorGetByLabelOptions{Exact: pw.Bool(true)})
+		must(t, model.Fill(entry.model))
+		refresh := role(dialog, "button", "刷新模型列表", true)
+		must(t, refresh.Click())
+		if entry.provider == "siliconflow" {
+			must(t, expect(dialog.Locator("#llm-model-status")).ToContainText("可手动填写模型 ID"))
+			must(t, expect(model).ToHaveValue(entry.model))
+			must(t, refresh.Click())
+		}
+		must(t, expect(dialog.Locator("#llm-model-status")).ToContainText("已获取 1 个模型"))
+		must(t, expect(model).ToHaveValue(entry.model))
+		selectValue(t, dialog.GetByLabel("可用模型"), "catalog/new-model")
+		must(t, expect(model).ToHaveValue("catalog/new-model"))
+		must(t, model.Fill(entry.model))
 		must(t, role(dialog, "button", "保存", true).Click())
 		must(t, expect(dialog).ToBeHidden())
 		response := request(t, http.MethodGet, url+"/api/settings?credentials=1", nil, http.StatusOK)
@@ -318,11 +361,12 @@ func checkSummaryChoices(t *testing.T, page pw.Page, url string) {
 		err := json.NewDecoder(response.Body).Decode(&saved)
 		_ = response.Body.Close()
 		must(t, err)
-		if saved.Provider != entry.provider || saved.Model != entry.model || saved.URL != "" || !saved.Credentials.LLMSaved {
+		if saved.Provider != entry.provider || saved.Model != entry.model || saved.URL != entry.base || !saved.Credentials.LLMSaved {
 			t.Fatalf("unexpected saved provider: %+v", saved)
 		}
 	}
 	dialog := openSettings(t, page)
+	must(t, expect(dialog.GetByLabel("摘要模型", pw.LocatorGetByLabelOptions{Exact: pw.Bool(true)})).ToHaveValue("ep-fixture"))
 	must(t, expect(dialog.GetByLabel("摘要 API Key")).ToHaveValue(""))
 	must(t, expect(dialog.Locator("#llm-key-help")).ToContainText("已保存"))
 	must(t, dialog.GetByLabel("清除已保存的摘要密钥").Check())

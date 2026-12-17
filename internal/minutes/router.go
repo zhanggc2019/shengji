@@ -64,6 +64,7 @@ func registerAPI(api *gin.RouterGroup, a *App) {
 	api.Match([]string{http.MethodGet, http.MethodPost}, "/asr/models/:model", setPathValues, gin.WrapF(a.serveLocalModel))
 	api.DELETE("/asr/models/:model", setPathValues, gin.WrapF(a.uninstallLocalModel))
 	api.Match(read, "/summary/profiles", gin.WrapF(serveSummaryProfiles))
+	api.POST("/summary/models", gin.WrapF(a.listSummaryModels))
 
 	meeting := api.Group("/meetings/:id", setPathValues)
 	meeting.Match(read, "", gin.WrapF(a.meeting))
