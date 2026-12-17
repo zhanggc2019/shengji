@@ -39,6 +39,23 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      - name: Prepare release highlights
+        if: steps.version.outputs.version != ''
+        shell: pwsh
+        run: |
+          $notes = "internal/update/notes/$env:GITHUB_REF_NAME.md"
+          if (!(Test-Path -LiteralPath $notes)) {
+            $previous = git tag --merged HEAD --sort=-version:refname |
+              Where-Object { $_ -match '^v\d+\.\d+\.\d+$' -and $_ -ne $env:GITHUB_REF_NAME } |
+              Select-Object -First 1
+            $range = if ($previous) { "$previous..HEAD" } else { "HEAD" }
+            $changes = git log --no-merges --max-count=3 '--format=- %s' $range
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (!$changes) { $changes = git log -1 '--format=- %s' HEAD }
+            Set-Content -LiteralPath $notes -Value $changes -Encoding utf8
+          }
+          New-Item -ItemType Directory -Force -Path bin | Out-Null
+          Copy-Item -LiteralPath $notes -Destination bin/release-notes.md
       - name: Test Go packages
         shell: pwsh
         run: |
@@ -81,6 +98,7 @@ jobs:
           path: |
             bin/Shengji-amd64-installer.exe
             bin/Shengji-amd64-offline-installer.exe
+            bin/release-notes.md
           if-no-files-found: error
           compression-level: 0
 
@@ -104,4 +122,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             installers/Shengji-amd64-installer.exe \
             installers/Shengji-amd64-offline-installer.exe \
-            --verify-tag --title "声记 v$RELEASE_VERSION" --generate-notes --latest
+            --verify-tag --title "声记 v$RELEASE_VERSION" \
+            --notes-file installers/release-notes.md --generate-notes --latest

@@ -57,7 +57,7 @@ func TestCheckAndVerifyOfflineInstaller(t *testing.T) {
 				var body string
 				switch r.URL.String() {
 				case releaseURL:
-					body = fmt.Sprintf(`{"tag_name":%q,"assets":[{"name":"Shengji-amd64-installer.exe"},{"name":%q,"browser_download_url":%q,"digest":"sha256:%x","size":%d}]}`,
+					body = fmt.Sprintf(`{"tag_name":%q,"body":"- 支持实时字幕\n- 支持分轨回听","assets":[{"name":"Shengji-amd64-installer.exe"},{"name":%q,"browser_download_url":%q,"digest":"sha256:%x","size":%d}]}`,
 						stable, asset, entry.url, digest, len(installerBytes))
 				case installerURL:
 					body = entry.body
@@ -76,6 +76,9 @@ func TestCheckAndVerifyOfflineInstaller(t *testing.T) {
 			if err != nil || installer == nil || installer.Version != "0.0.2" || installer.name != asset ||
 				installer.ReleaseURL != "https://github.com/"+repository+"/releases/tag/"+stable {
 				t.Fatalf("unexpected release: %+v, %v", installer, err)
+			}
+			if strings.Join(installer.Notes, ",") != "支持实时字幕,支持分轨回听" {
+				t.Fatalf("missing release notes: %q", installer.Notes)
 			}
 			var lastWritten, total int64
 			path, err := installer.download(context.Background(), httpClient, func(written, expected int64) {

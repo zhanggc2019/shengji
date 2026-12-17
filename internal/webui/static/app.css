@@ -424,6 +424,11 @@ dialog input:read-only:not([type="checkbox"]):not([type="file"]) { background: v
 .version-label { padding: 2px 8px; border-radius: 6px; background: var(--subtle); color: var(--secondary); font: var(--caption-type) var(--ui-font); font-variant-numeric: tabular-nums; }
 #update-status { color: var(--secondary); overflow-wrap: anywhere; }
 #update-status[data-tone="error"] { color: var(--red); }
+#update-notes { min-width: 0; overflow-wrap: anywhere; }
+#update-notes h4 { margin: 0 0 4px; font-size: 14px; font-weight: 650; }
+#update-notes ul { margin: 0; padding-inline-start: 1.25em; font-size: 14px; line-height: 1.55; }
+#update-notes li + li { margin-top: 4px; }
+#update-notes li::marker { color: var(--accent); }
 #update-error summary { cursor: pointer; font: var(--caption-type) var(--ui-font); color: var(--secondary); }
 .update-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .update-actions:not(:has(:is(button, a):not([hidden]))) { display: none; }

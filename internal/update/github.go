@@ -24,6 +24,7 @@ const maxInstallerBytes = 512 << 20
 type Installer struct {
 	Version    string
 	ReleaseURL string
+	Notes      []string
 	name       string
 	url        string
 	size       int64
@@ -73,6 +74,7 @@ func check(ctx context.Context, httpClient *http.Client, repository, current, ar
 	}
 	var release struct {
 		Tag        string `json:"tag_name"`
+		Body       string `json:"body"`
 		Draft      bool   `json:"draft"`
 		Prerelease bool   `json:"prerelease"`
 		Assets     []struct {
@@ -101,8 +103,10 @@ func check(ctx context.Context, httpClient *http.Client, repository, current, ar
 		if _, err := hex.DecodeString(digest); !ok || err != nil || len(digest) != sha256.Size*2 || asset.Size <= 0 || asset.Size > maxInstallerBytes {
 			return nil, errors.New("GitHub 发布的安装包缺少有效的大小或 SHA-256 校验值")
 		}
+		version := strings.TrimPrefix(release.Tag, "v")
 		return &Installer{
-			Version:    strings.TrimPrefix(release.Tag, "v"),
+			Version:    version,
+			Notes:      releaseNotes(repository, version, release.Body),
 			ReleaseURL: "https://github.com/" + repository + "/releases/tag/" + release.Tag,
 			name:       name, url: link.String(), size: asset.Size, digest: strings.ToLower(digest),
 		}, nil

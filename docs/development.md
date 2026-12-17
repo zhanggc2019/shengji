@@ -83,6 +83,10 @@ go test -tags sherpa_integration ./internal/minutes
 
 ## 发布
 
+发布前可在 `internal/update/notes/vX.Y.Z.md` 写一至三条面向用户的更新说明，文件名需与标签一致。每条以 `- ` 开头，尽量写在一行内，示例见 [v0.2.1](../internal/update/notes/v0.2.1.md)。缺少对应文件时，发布工作流会从上个正式版本之后的提交标题中提取最多三条。
+
+这些要点会同时写入安装包和 GitHub 发布正文。软件只展示前三项，每项最多 42 个字符，完整说明仍可在发布页查看。
+
 [Windows CI 工作流](../.github/workflows/windows-release.yml) 在 Pull Request 和推送到 `main` 时运行测试。推送符合 `vMAJOR.MINOR.PATCH` 格式的正式版本标签后，工作流会校验版本、构建并发布 Windows x64 离线版和普通版两个安装包。
 
 本地构建可用 `-Version` 指定版本号，用 `-UpdateRepository` 指定 GitHub 发布仓库。

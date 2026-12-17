@@ -36,7 +36,7 @@ let importFFmpeg = "checking";
 let ffmpegCheck;
 let appInfoRequest;
 let updateTimer;
-const appUpdate = {supported: false, checked: false, checking: false, release: null, error: "", native: null, pending: false, restart: false};
+const appUpdate = {supported: false, checked: false, checking: false, release: null, currentNotes: null, error: "", native: null, pending: false, restart: false};
 let modelStatusTimer;
 let modelStatusRequest = 0;
 const state = {
@@ -1299,6 +1299,7 @@ function loadAppInfo() {
         link.hidden = false;
       }
       appUpdate.supported = info.update_support;
+      appUpdate.currentNotes = info.notes;
       appUpdate.error = "";
       if (info.update_support) void checkAppUpdate();
       else renderAppUpdate();
@@ -1360,6 +1361,24 @@ function updateRestartBlocker() {
   return "";
 }
 
+// renderUpdateNotes shows only the matching version's plain text, including when working offline.
+function renderUpdateNotes(version) {
+  const {release, currentNotes, checking, error} = appUpdate;
+  const panel = $("update-notes");
+  const notes = version ? release?.notes : currentNotes;
+  const stale = version ? version !== release?.version || Boolean(error) : checking;
+  panel.hidden = stale || !Array.isArray(notes) || notes.length === 0;
+  if (panel.hidden) return;
+  $("update-notes-heading").textContent = version ? "本次更新" : "当前版本更新内容";
+  const list = panel.querySelector("ul");
+  if (list.childElementCount === notes.length && notes.every((note, i) => list.children[i].textContent === note)) return;
+  list.replaceChildren(...notes.map((note) => {
+    const item = document.createElement("li");
+    item.textContent = note;
+    return item;
+  }));
+}
+
 // renderAppUpdate keeps the main action, progress and release link aligned with the updater state.
 function renderAppUpdate() {
   const {release, native, checked, checking, supported, error, pending} = appUpdate;
@@ -1385,7 +1404,7 @@ function renderAppUpdate() {
   check.disabled = checking;
   const releaseLink = $("update-release");
   releaseLink.hidden = !release;
-  releaseLink.textContent = canInstall ? "发布说明" : "前往发布页下载";
+  releaseLink.textContent = canInstall ? "完整发布说明" : "前往发布页下载";
   releaseLink.classList.toggle("primary", !canInstall);
   releaseLink.classList.toggle("quiet", canInstall);
   if (release) releaseLink.href = release.release_url;
@@ -1408,6 +1427,7 @@ function renderAppUpdate() {
   if (technical) message = "暂时无法检查更新。请稍后重试，或打开「版本历史」手动下载。";
   if (status.textContent !== message) status.textContent = message;
   status.dataset.tone = native?.error || error ? "error" : "";
+  renderUpdateNotes(version);
 
   $("update-progress-wrap").hidden = !downloading;
   const progress = $("update-progress");

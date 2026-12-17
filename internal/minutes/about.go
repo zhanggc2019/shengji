@@ -15,6 +15,7 @@ import (
 func about(w http.ResponseWriter, _ *http.Request) {
 	respond(w, http.StatusOK, map[string]any{
 		"version":        buildinfo.Version(),
+		"notes":          update.BundledNotes(buildinfo.Version()),
 		"github_url":     buildinfo.ProjectURL,
 		"help_url":       buildinfo.HelpURL,
 		"releases_url":   "https://github.com/" + buildinfo.ReleaseRepository() + "/releases",
@@ -41,7 +42,10 @@ func checkUpdate(w http.ResponseWriter, r *http.Request) {
 		respond(w, http.StatusOK, map[string]bool{"available": false})
 	default:
 		respond(w, http.StatusOK, map[string]any{
-			"available": true, "version": installer.Version, "release_url": installer.ReleaseURL,
+			"available":   true,
+			"version":     installer.Version,
+			"release_url": installer.ReleaseURL,
+			"notes":       installer.Notes,
 		})
 	}
 }
