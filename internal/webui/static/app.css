@@ -196,10 +196,19 @@ button[aria-busy="true"] { background: var(--tint); color: var(--tint-ink); bord
 #confirm-dialog, #group-dialog { width: min(424px, calc(100vw - 28px)); }
 #move-title, #confirm-detail { overflow-wrap: anywhere; line-height: 1.7; }
 #confirm-detail { color: var(--secondary); }
-.rail-end { display: grid; border-top: 1px solid var(--line); padding-top: 12px; }
+.rail-end { display: grid; grid-template-columns: minmax(0, 1fr) auto; border-top: 1px solid var(--line); padding-top: 12px; }
 .rail-end button { justify-content: flex-start; padding-inline: 6px; font-size: 15px; }
-#active-asr { padding: 0 6px 4px; }
+#active-asr { grid-column: 1 / -1; padding: 0 6px 4px; }
 #active-asr .asr-pending { white-space: nowrap; }
+#sidebar-version {
+  position: relative; padding-inline: 8px 10px; color: var(--muted);
+  font: var(--caption-type) var(--ui-font); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+#sidebar-version:is(:hover, :focus-visible) { color: var(--ink); }
+#version-dot {
+  position: absolute; top: 6px; inset-inline-end: 1px; width: 7px; height: 7px;
+  border-radius: 50%; background: #e23746;
+}
 
 main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 #workspace-content {
@@ -547,8 +556,11 @@ dialog input:read-only:not([type="checkbox"]):not([type="file"]) { background: v
   #group-list:not([hidden]) ~ .meeting-list { min-height: 108px; max-height: min(28dvh, 264px); }
   .library-actions { grid-template-columns: 1fr 1fr; margin: 0 0 12px; }
   .meeting-list { max-height: 10rem; }
-  .rail-end { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 4px; }
-  .rail-end button { flex: none; }
+  .rail-end { padding-top: 4px; }
+  @media (min-width: 481px) {
+    .rail-end { grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
+    #active-asr { grid-column: auto; padding-bottom: 0; }
+  }
   .topbar { min-height: 0; justify-content: flex-end; padding-inline-start: 6px; }
   .location { display: none; }
   #empty, #library-loading { min-height: 72dvh; }

@@ -1294,6 +1294,9 @@ function loadAppInfo() {
     appInfoRequest = api("/api/about").then((info) => {
       $("about-version").textContent = "当前版本 v" + info.version;
       $("about-version").hidden = false;
+      $("sidebar-version-number").textContent = "v" + info.version;
+      $("sidebar-version").setAttribute("aria-label", "关于与更新，当前版本 v" + info.version);
+      $("sidebar-version").hidden = false;
       for (const link of document.querySelectorAll("[data-app-link]")) {
         link.href = info[link.dataset.appLink];
         link.hidden = false;
@@ -1392,6 +1395,8 @@ function renderAppUpdate() {
   const announcement = version ? "发现新版本 v" + version : "";
   $("update-notice").hidden = !announcement;
   $("help-update").hidden = !announcement;
+  $("version-dot").hidden = !announcement;
+  $("sidebar-version").title = announcement || "关于与更新";
   if ($("update-announcement").textContent !== announcement) $("update-announcement").textContent = announcement;
 
   const install = $("install-update");
@@ -1524,7 +1529,7 @@ function wireEvents() {
     });
   }
   $("help-button").onclick = () => openSupportDialog("help-dialog");
-  $("about-button").onclick = $("view-update").onclick = () => openUpdateDialog();
+  $("about-button").onclick = $("view-update").onclick = $("sidebar-version").onclick = () => openUpdateDialog();
   $("check-update").onclick = () => checkAppUpdate(true);
   $("install-update").onclick = startDesktopUpdate;
   $("import-button").onclick = $("empty-import").onclick = openImportDialog;
