@@ -50,7 +50,11 @@ func transcriptionSource(snapshot string) *TranscriptionSource {
 	if snapshot == "" || json.Unmarshal([]byte(snapshot), &config) != nil {
 		return nil
 	}
-	return sourceForSettings(config)
+	source := sourceForSettings(config)
+	if source != nil && config.ASRProvider == "sherpa" && config.Diarize {
+		source.Label += " + CAM++"
+	}
+	return source
 }
 
 // sourceForSettings names the configured backend without exposing connection details.
@@ -238,25 +242,40 @@ func transcribeLongWAV(ctx context.Context, plan asrPlan, f *os.File, size int64
 	return all, nil
 }
 
+// nativeWorker resolves the same offline component for captions and full-length recognition.
+func nativeWorker(exe string) (string, error) {
+	if exe == "" {
+		mainExe, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		exe = filepath.Join(filepath.Dir(mainExe), "sherpa", "OddMinutes-sherpa.exe")
+	}
+	if _, err := os.Stat(exe); err != nil {
+		return "", errors.New("未找到 Sherpa-ONNX 本机组件，请安装离线版或配置 SHENGJI_SHERPA_EXE")
+	}
+	return exe, nil
+}
+
 // transcribeLocal runs native inference in a child process so cancel or failure does not affect the recorder.
 func (p *HTTPAI) transcribeLocal(ctx context.Context, c Settings, path, language string) ([]Segment, error) {
 	if strings.TrimSpace(c.ASRModelDir) == "" {
 		return nil, errors.New("请在「模型设置」下载本机转录模型")
 	}
-	exe := p.NativeASR
-	if exe == "" {
-		mainExe, err := os.Executable()
-		if err != nil {
-			return nil, err
-		}
-		exe = filepath.Join(filepath.Dir(mainExe), "sherpa", "OddMinutes-sherpa.exe")
+	exe, err := nativeWorker(p.NativeASR)
+	if err != nil {
+		return nil, err
 	}
-	if _, err := os.Stat(exe); err != nil {
-		return nil, errors.New("未找到 Sherpa-ONNX 本机组件，请安装离线版或配置 SHENGJI_SHERPA_EXE")
+	args := []string{"--family", c.ASRModel, "--model-dir", c.ASRModelDir, "--audio", path, "--language", language}
+	if c.speakerModel != "" {
+		args = append(args, "--speaker-dir", c.speakerModel)
 	}
-	cmd := exec.CommandContext(ctx, exe, "--family", c.ASRModel, "--model-dir", c.ASRModelDir, "--audio", path, "--language", language)
+	cmd := exec.CommandContext(ctx, exe, args...)
 	hideNativeConsole(cmd)
 	// Older external workers ignore these environment options and keep their existing output protocol.
+	if c.asrTrack != "" {
+		cmd.Env = append(cmd.Environ(), "SHENGJI_ASR_TRACK="+c.asrTrack)
+	}
 	if c.asrThreads > 0 {
 		cmd.Env = append(cmd.Environ(), "SHENGJI_ASR_THREADS="+strconv.Itoa(c.asrThreads))
 	}

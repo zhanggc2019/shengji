@@ -15,7 +15,7 @@ func (a *App) managedModelFiles(model string) ([]string, error) {
 	if !ok {
 		return nil, os.ErrInvalid
 	}
-	names := source.archiveFiles
+	names := source.fileNames()
 	if len(names) == 0 {
 		names = []string{localModelFile, "model.onnx", localTokensFile}
 	}
@@ -96,7 +96,8 @@ func (a *App) uninstallLocalModel(w http.ResponseWriter, r *http.Request) {
 	var pending bool
 	err := a.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs WHERE kind='transcription'
 		AND state IN ('queued','running') AND CASE WHEN config='' THEN 1 ELSE
-		json_extract(config,'$.asr_provider')='sherpa' AND json_extract(config,'$.asr_model')=? END)`, model).Scan(&pending)
+		json_extract(config,'$.asr_provider')='sherpa' AND
+		(json_extract(config,'$.asr_model')=? OR (?='campplus' AND json_extract(config,'$.diarize')=1)) END)`, model, model).Scan(&pending)
 	if err != nil {
 		serverFailure(w, err)
 		return
@@ -116,6 +117,14 @@ func (a *App) uninstallLocalModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	delete(a.modelDownloads, model)
+	if model == "campplus" {
+		// Automatic imports must remain usable when their optional speaker model is removed.
+		if _, err = a.db.Exec("UPDATE settings SET value=json_remove(value,'$.diarize') WHERE id=1"); err != nil {
+			a.notify()
+			serverFailure(w, err)
+			return
+		}
+	}
 	a.notify()
 	w.WriteHeader(http.StatusNoContent)
 }

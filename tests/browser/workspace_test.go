@@ -312,6 +312,37 @@ func checkPinnedPlayback(t *testing.T, page pw.Page) {
 	must(t, expect(root.GetByLabel("会议笔记")).ToBeVisible())
 }
 
+// checkMeetingTools covers manual bookmarks and editable templates without opening real devices.
+func checkMeetingTools(t *testing.T, page pw.Page) {
+	t.Helper()
+	must(t, page.Locator("#mark-play").Click())
+	must(t, expect(page.Locator(".mark-item")).ToHaveCount(1))
+	must(t, page.Locator(".mark-item button").Last().Click())
+	must(t, page.Locator("#mark-note").Fill("交付清单"))
+	must(t, page.Locator("#mark-form .primary").Click())
+	must(t, expect(page.Locator(".mark-item")).ToContainText("交付清单"))
+	must(t, page.Locator(".mark-item button").Last().Click())
+	must(t, page.Locator("#remove-mark").Click())
+	must(t, page.Locator("#confirm-action").Click())
+	must(t, expect(page.Locator("#markers")).ToBeHidden())
+	must(t, page.Locator("#summary-tab").Click())
+	must(t, page.Locator("#manage-templates").Click())
+	selectValue(t, page.Locator("#template-list"), "new")
+	must(t, page.Locator("#template-name").Fill("研发周会"))
+	must(t, page.Locator("#template-prompt").Fill("只保留已确认的交付清单。"))
+	must(t, page.Locator("#save-template").Click())
+	must(t, expect(page.Locator("#template-dialog")).ToBeHidden())
+	must(t, expect(page.Locator("#summary-template option:checked")).ToHaveText("研发周会"))
+	must(t, page.Locator("#manage-templates").Click())
+	must(t, expect(page.Locator("#template-prompt")).ToHaveValue("只保留已确认的交付清单。"))
+	must(t, page.Locator("#remove-template").Click())
+	must(t, page.Locator("#confirm-action").Click())
+	must(t, expect(page.Locator("#summary-template option:checked")).ToHaveText("通用会议"))
+	must(t, expect(page.Locator("#confirm-dialog")).ToBeHidden())
+	must(t, page.Keyboard().Press("Escape"))
+	must(t, page.Locator("#transcript-tab").Click())
+}
+
 // checkRecordingShortcut exercises live recorder presentation without using the microphone.
 func checkRecordingShortcut(t *testing.T, page pw.Page) {
 	t.Helper()

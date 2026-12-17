@@ -116,6 +116,7 @@ func TestBrowserSmoke(t *testing.T) {
 	checkSharedWorkspace(t, page, peer, url, provider.URL, audio)
 	checkMeetingReflow(t, peer)
 	checkPinnedPlayback(t, page)
+	checkMeetingTools(t, page)
 	checkNotesDraft(t, page, url)
 	checkRecordingShortcut(t, page)
 	saveScreenshot(t, page, *lightShot)
@@ -265,6 +266,16 @@ func startApp(t *testing.T, binary string, desktop bool) (string, string) {
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
 		<-done
+		if desktop {
+			// WebView2's child processes may still flush the profile after their host exits.
+			profile := filepath.Join(root, "library", "webview")
+			for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); {
+				if err := os.RemoveAll(profile); err == nil {
+					break
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+		}
 	})
 	url := "http://" + address
 	waitReady(t, url+"/api/health", log.Name(), done)

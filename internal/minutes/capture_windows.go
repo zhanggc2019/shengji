@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime"
 	"syscall"
 	"time"
 	"unsafe"
 
-	"github.com/go-ole/go-ole"
 	"github.com/moutend/go-wca/pkg/wca"
 )
 
@@ -42,9 +40,9 @@ func toReferenceTime(ticks, frequency int64) int64 {
 }
 
 // openEndpoint lets Windows convert the device format to our common 16 kHz PCM format.
-func openEndpoint(en *wca.IMMDeviceEnumerator, flow uint32, loopback bool) (*audioEndpoint, error) {
-	var device *wca.IMMDevice
-	if err := en.GetDefaultAudioEndpoint(flow, wca.EConsole, &device); err != nil {
+func openEndpoint(en *wca.IMMDeviceEnumerator, flow uint32, id string) (*audioEndpoint, error) {
+	device, err := selectedEndpoint(en, flow, id)
+	if err != nil {
 		return nil, err
 	}
 	defer device.Release()
@@ -53,7 +51,7 @@ func openEndpoint(en *wca.IMMDeviceEnumerator, flow uint32, loopback bool) (*aud
 		return nil, err
 	}
 	flags := uint32(wca.AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | wca.AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY)
-	if loopback {
+	if flow == wca.ERender {
 		flags |= wca.AUDCLNT_STREAMFLAGS_LOOPBACK
 	}
 	format := wca.WAVEFORMATEX{
@@ -134,72 +132,166 @@ func (e *audioEndpoint) block(start int64, dest []int16) {
 	e.packets = keep
 }
 
-// WindowsCapture reads the default microphone and optional render loopback on one COM thread.
-func WindowsCapture(ctx context.Context, options CaptureOptions, ready chan<- error, write func([]int16, []int16) error) error {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	if err := ole.CoInitializeEx(0, ole.COINIT_MULTITHREADED); err != nil {
-		var oleErr *ole.OleError
-		if !errors.As(err, &oleErr) || oleErr.Code() != 1 {
-			return fmt.Errorf("启动 Windows 音频: %w", err)
+// captureStream is a single WASAPI endpoint on the Windows capture thread.
+type captureStream interface {
+	close()
+	drain(origin, now int64) error
+	block(start int64, dest []int16)
+}
+
+// captureLane keeps its output clock independent of an unplugged device.
+type captureLane struct {
+	stream    captureStream
+	samples   []int16
+	deviceID  string
+	selected  string
+	defaultID func() (string, error)
+	open      func(string) (captureStream, error)
+	nextCheck time.Time
+}
+
+// newCaptureLane configures a fixed selection or a dynamic default for one input.
+func newCaptureLane(en *wca.IMMDeviceEnumerator, flow uint32, selected string) *captureLane {
+	return &captureLane{
+		samples:   make([]int16, blockFrames),
+		selected:  selected,
+		defaultID: func() (string, error) { return defaultEndpointID(en, flow) },
+		open:      func(id string) (captureStream, error) { return openEndpoint(en, flow, id) },
+	}
+}
+
+// close releases the active endpoint when recording ends or a device is replaced.
+func (l *captureLane) close() {
+	if l.stream != nil {
+		l.stream.close()
+		l.stream = nil
+	}
+}
+
+// connect retries the selected device or follows the system default when it changes.
+func (l *captureLane) connect(now time.Time) error {
+	l.nextCheck = now.Add(time.Second)
+	id := l.selected
+	if id == "" {
+		var err error
+		if id, err = l.defaultID(); err != nil {
+			l.close()
+			return err
 		}
 	}
-	defer ole.CoUninitialize()
-	var en *wca.IMMDeviceEnumerator
-	if err := wca.CoCreateInstance(wca.CLSID_MMDeviceEnumerator, 0, wca.CLSCTX_ALL, wca.IID_IMMDeviceEnumerator, &en); err != nil {
+	if l.stream != nil && id == l.deviceID {
+		return nil
+	}
+	l.close()
+	stream, err := l.open(id)
+	if err != nil {
 		return err
 	}
-	defer en.Release()
-	mic, err := openEndpoint(en, wca.ECapture, false)
-	if err != nil {
-		return fmt.Errorf("打开默认麦克风: %w", err)
+	l.deviceID, l.stream = id, stream
+	return nil
+}
+
+// drain turns endpoint loss into a temporary gap and keeps the other input running.
+func (l *captureLane) drain(origin, now int64, wall time.Time, stopping, suspended bool) bool {
+	if l == nil {
+		return true
 	}
-	defer mic.close()
-	var system *audioEndpoint
-	var systemSamples []int16
-	if options.SystemAudio {
-		system, err = openEndpoint(en, wca.ERender, true)
-		if err != nil {
-			return fmt.Errorf("打开系统回环: %w", err)
+	if suspended {
+		// Release the device and its buffered packets, including the jitter window.
+		l.close()
+		l.nextCheck = time.Time{}
+		return true
+	}
+	if !stopping && !wall.Before(l.nextCheck) {
+		_ = l.connect(wall)
+	}
+	if l.stream != nil && l.stream.drain(origin, now) != nil {
+		l.close()
+		l.nextCheck = wall.Add(time.Second)
+	}
+	return l.stream != nil
+}
+
+// block distinguishes an inactive source from an enabled source temporarily supplying silence.
+func (l *captureLane) block(cursor int64) []int16 {
+	if l == nil {
+		return nil
+	}
+	if l.stream == nil {
+		clear(l.samples)
+	} else {
+		l.stream.block(cursor, l.samples)
+	}
+	return l.samples
+}
+
+// reconnectWarning reports which of the enabled devices is temporarily silent.
+func reconnectWarning(micOK, systemOK bool) string {
+	switch {
+	case !micOK && !systemOK:
+		return "麦克风和播放设备已断开，正在重连"
+	case !micOK:
+		return "麦克风已断开，正在重连"
+	case !systemOK:
+		return "播放设备已断开，正在重连"
+	default:
+		return ""
+	}
+}
+
+// WindowsCapture opens only the requested microphone and/or render loopback on one COM thread.
+func WindowsCapture(ctx context.Context, options CaptureOptions, ready chan<- error, write func([]int16, []int16) error) error {
+	return withAudioEnumerator(func(en *wca.IMMDeviceEnumerator) error {
+		var mic, system *captureLane
+		if !options.SystemOnly {
+			mic = newCaptureLane(en, wca.ECapture, options.MicDevice)
+			if err := mic.connect(time.Now()); err != nil {
+				return fmt.Errorf("打开麦克风: %w", err)
+			}
+			defer mic.close()
 		}
-		defer system.close()
-		systemSamples = make([]int16, blockFrames)
-	}
-	frequency := queryPerformance(performanceFrequency)
-	if frequency <= 0 {
-		return errors.New("无法读取 Windows 音频时钟")
-	}
-	origin := toReferenceTime(queryPerformance(performanceCounter), frequency)
-	ready <- nil
-	return captureBlocks(ctx, mic, system, systemSamples, frequency, origin, write)
+		if options.SystemAudio || options.SystemOnly {
+			system = newCaptureLane(en, wca.ERender, options.SystemDevice)
+			if err := system.connect(time.Now()); err != nil {
+				return fmt.Errorf("打开系统回环: %w", err)
+			}
+			defer system.close()
+		}
+		frequency := queryPerformance(performanceFrequency)
+		if frequency <= 0 {
+			return errors.New("无法读取 Windows 音频时钟")
+		}
+		origin := toReferenceTime(queryPerformance(performanceCounter), frequency)
+		ready <- nil
+		return captureBlocks(ctx, mic, system, frequency, origin, write, options)
+	})
 }
 
 // captureBlocks holds a short jitter buffer so the microphone and loopback share a timeline.
-func captureBlocks(ctx context.Context, mic, system *audioEndpoint, systemSamples []int16, frequency, origin int64, write func([]int16, []int16) error) error {
-	micSamples := make([]int16, blockFrames)
+func captureBlocks(ctx context.Context, mic, system *captureLane, frequency, origin int64, write func([]int16, []int16) error, options CaptureOptions) error {
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
 	var cursor int64
+	var lastWarning string
 	emit := func(stopping bool) error {
 		now := toReferenceTime(queryPerformance(performanceCounter), frequency)
-		if err := mic.drain(origin, now); err != nil {
-			return fmt.Errorf("读取麦克风: %w", err)
+		wall := time.Now()
+		var micOff, systemOff bool
+		if options.suspended != nil {
+			micOff, systemOff = options.suspended()
 		}
-		if system != nil {
-			if err := system.drain(origin, now); err != nil {
-				return fmt.Errorf("读取系统回环: %w", err)
-			}
+		micOK := mic.drain(origin, now, wall, stopping, micOff)
+		systemOK := system.drain(origin, now, wall, stopping, systemOff)
+		if message := reconnectWarning(micOK, systemOK); options.warning != nil && message != lastWarning {
+			options.warning(message)
+			lastWarning = message
 		}
 		target := (now - origin) * sampleRate / 10_000_000
 		if !stopping {
 			target -= sampleRate * 60 / 1000
 		}
 		for cursor+blockFrames <= target {
-			mic.block(cursor, micSamples)
-			if system != nil {
-				system.block(cursor, systemSamples)
-			}
-			if err := write(micSamples, systemSamples); err != nil {
+			if err := write(mic.block(cursor), system.block(cursor)); err != nil {
 				return err
 			}
 			cursor += blockFrames

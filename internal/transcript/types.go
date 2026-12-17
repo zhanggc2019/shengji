@@ -21,6 +21,8 @@ type Word struct {
 type Segment struct {
 	Text    string  `json:"text"`
 	Speaker string  `json:"speaker,omitempty"`
+	Source  string  `json:"source,omitempty"`
+	Echo    bool    `json:"echo,omitempty"`
 	Start   float64 `json:"start"`
 	End     float64 `json:"end"`
 	Words   []Word  `json:"words,omitempty"`

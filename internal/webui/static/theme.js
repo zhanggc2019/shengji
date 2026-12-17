@@ -3,6 +3,8 @@
 const themeKey = "shengji.theme";
 const readingSizeKey = "shengji.readingSize";
 const forcedColors = matchMedia("(forced-colors: active)");
+const isCompanion = new URLSearchParams(location.search).get("overlay") === "1";
+if (isCompanion) document.documentElement.classList.add("overlay-page");
 
 // preferredTheme starts both clients in light mode and respects an explicit dark preference.
 function preferredTheme() {

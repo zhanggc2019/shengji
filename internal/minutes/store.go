@@ -38,6 +38,9 @@ type Meeting struct {
 	HasAudio             bool                  `json:"has_audio"`
 	Duration             float64               `json:"duration"`
 	Recording            string                `json:"recording"`
+	DualTrack            bool                  `json:"dual_track,omitempty"`
+	Marks                []recordingMark       `json:"marks,omitempty"`
+	CanUndoEdit          bool                  `json:"can_undo_edit,omitempty"`
 	Segments             []Segment             `json:"segments"`
 	TranscriptionSource  *TranscriptionSource  `json:"transcription_source,omitempty"`
 	TranscriptionMetrics *TranscriptionMetrics `json:"transcription_metrics,omitempty"`
@@ -87,17 +90,22 @@ type Job struct {
 
 // Settings stores model connection details that can be shown in the browser.
 type Settings struct {
-	ASRProvider string `json:"asr_provider"`
-	ASRModelDir string `json:"asr_model_dir"`
-	ASRURL      string `json:"asr_url"`
-	ASRModel    string `json:"asr_model"`
-	LLMURL      string `json:"llm_url"`
-	LLMModel    string `json:"llm_model"`
-	Provider    string `json:"provider"`
-	asrKey      string
-	asrThreads  int
-	asrProgress func(transcript.Progress)
-	summaryKey  string
+	ASRProvider   string `json:"asr_provider"`
+	ASRModelDir   string `json:"asr_model_dir"`
+	ASRURL        string `json:"asr_url"`
+	ASRModel      string `json:"asr_model"`
+	LLMURL        string `json:"llm_url"`
+	LLMModel      string `json:"llm_model"`
+	Provider      string `json:"provider"`
+	Diarize       bool   `json:"diarize,omitempty"`
+	MeetingWatch  bool   `json:"meeting_watch,omitempty"`
+	SummaryPrompt string `json:"summary_prompt,omitempty"`
+	speakerModel  string
+	asrTrack      string
+	asrKey        string
+	asrThreads    int
+	asrProgress   func(transcript.Progress)
+	summaryKey    string
 }
 
 // App owns a database, one recorder, and the workers for the persistent job queue.
@@ -118,6 +126,8 @@ type App struct {
 	revision       atomic.Uint64
 	mu             sync.Mutex
 	recording      *recording
+	preview        *audioPreview
+	live           atomic.Pointer[liveView]
 	closeOnce      sync.Once
 	modelMu        sync.Mutex
 	modelDownloads map[string]localModelStatus
@@ -149,6 +159,15 @@ CREATE INDEX IF NOT EXISTS jobs_meeting ON jobs(meeting_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS jobs_one_active ON jobs(meeting_id) WHERE state IN ('queued','running');
 CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS model_credentials (scope TEXT PRIMARY KEY, secret BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS recording_marks (
+	id TEXT PRIMARY KEY, meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+	seconds REAL NOT NULL, note TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS marks_by_meeting ON recording_marks(meeting_id, seconds);
+CREATE TABLE IF NOT EXISTS transcript_undo (
+	meeting_id TEXT PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE, segments TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS summary_templates (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, prompt TEXT NOT NULL);
 
 `
 
@@ -272,6 +291,7 @@ func (a *App) initialize() error {
 func (a *App) Close() {
 	a.closeOnce.Do(func() {
 		a.mu.Lock()
+		a.stopPreview()
 		if a.recording != nil {
 			_ = a.finishRecording()
 		}
@@ -313,13 +333,18 @@ func (a *App) createMeeting(id, title, audio, mode string, duration float64) (Me
 	return a.getMeeting(id)
 }
 
-// getMeeting loads the meeting and its recent jobs.
+// getMeeting reads one snapshot, never pairing an old transcript with a newly completed job.
 func (a *App) getMeeting(id string) (Meeting, error) {
 	var m Meeting
+	tx, err := a.db.Begin()
+	if err != nil {
+		return m, err
+	}
+	defer tx.Rollback()
 	var raw, sourceConfig string
 	var audioSeconds sql.NullFloat64
 	var elapsed sql.NullInt64
-	err := a.db.QueryRow(`SELECT m.id,m.title,m.mode,m.notes,m.created_at,m.audio,m.duration,m.recording,m.segments,m.summary,
+	err = tx.QueryRow(`SELECT m.id,m.title,m.mode,m.notes,m.created_at,m.audio,m.duration,m.recording,m.segments,m.summary,
 		COALESCE(source.config,''),source.audio_seconds,source.elapsed_ms,COALESCE(g.group_id,'')
 		FROM meetings m LEFT JOIN meeting_memberships g ON g.meeting_id=m.id
 		LEFT JOIN jobs source ON source.id=(SELECT id FROM jobs
@@ -331,6 +356,13 @@ func (a *App) getMeeting(id string) (Meeting, error) {
 		return m, err
 	}
 	m.HasAudio = m.audio != ""
+	if m.HasAudio {
+		mic, _ := a.recordingTracks(id)
+		m.DualTrack = mic != ""
+	}
+	if err = readMarks(tx, &m); err != nil {
+		return m, err
+	}
 	if err = json.Unmarshal([]byte(raw), &m.Segments); err != nil {
 		return m, err
 	}
@@ -339,7 +371,7 @@ func (a *App) getMeeting(id string) (Meeting, error) {
 		m.TranscriptionMetrics = readTranscriptionMetrics(audioSeconds, elapsed, m.Duration)
 	}
 	m.Jobs = []Job{}
-	rows, err := a.db.Query("SELECT id,meeting_id,kind,state,language,error,config,audio_seconds,elapsed_ms FROM jobs WHERE meeting_id=? ORDER BY id DESC LIMIT 12", id)
+	rows, err := tx.Query("SELECT id,meeting_id,kind,state,language,error,config,audio_seconds,elapsed_ms FROM jobs WHERE meeting_id=? ORDER BY id DESC LIMIT 12", id)
 	if err != nil {
 		return m, err
 	}

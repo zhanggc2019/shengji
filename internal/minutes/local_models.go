@@ -31,6 +31,7 @@ type localModelSource struct {
 	archives      []string
 	archiveFiles  []string
 	archiveDigest string
+	assets        []modelAsset
 }
 
 const senseVoiceRepo = "https://www.modelscope.cn/api/v1/models/WEAAEW/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/repo"
@@ -38,6 +39,7 @@ const paraformerArchive = "https://github.com/k2-fsa/sherpa-onnx/releases/downlo
 const qwen3Archive = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2"
 
 var localModelSources = map[string]localModelSource{
+	"campplus": {assets: speakerAssets},
 	"sensevoice": {
 		model:  senseVoiceRepo + "?Revision=860e3f03644fb4d979bfd93c4ef345c93c0feaf8&FilePath=model.int8.onnx",
 		tokens: senseVoiceRepo + "?Revision=6652fb804909a130d070d533690dd578e983784d&FilePath=tokens.txt",
@@ -76,6 +78,15 @@ func hasLocalModel(model, dir string) bool {
 	}
 	if model == asrmodel.Qwen3 {
 		return asrmodel.MissingQwen3File(dir) == ""
+	}
+	if model == "campplus" {
+		for _, asset := range localModelSources[model].assets {
+			info, err := os.Lstat(filepath.Join(dir, asset.name))
+			if err != nil || !info.Mode().IsRegular() || info.Size() != asset.size {
+				return false
+			}
+		}
+		return true
 	}
 	return asrmodel.FilePresent(dir, localTokensFile) &&
 		(asrmodel.FilePresent(dir, localModelFile) || asrmodel.FilePresent(dir, "model.onnx"))
@@ -164,11 +175,17 @@ func installLocalModel(ctx context.Context, dir string, source localModelSource,
 		return err
 	}
 	defer os.RemoveAll(stage)
-	files := source.archiveFiles
+	files := source.fileNames()
 	if len(files) == 0 {
 		files = []string{localModelFile, localTokensFile}
 	}
-	if len(source.archives) != 0 {
+	if len(source.assets) != 0 {
+		for _, asset := range source.assets {
+			if err = asset.install(ctx, stage, report); err != nil {
+				return err
+			}
+		}
+	} else if len(source.archives) != 0 {
 		for _, address := range source.archives {
 			err = fetchModel(ctx, address, "archive", report, func(body io.Reader) error {
 				return extractModelArchive(stage, body, files, source.archiveDigest)

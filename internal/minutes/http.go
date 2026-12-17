@@ -179,28 +179,9 @@ func (a *App) delete(w http.ResponseWriter, r *http.Request) {
 	if !ok || !a.mutationAllowed(w, m.ID) {
 		return
 	}
-	path := filepath.Join(a.dir, "audio", m.audio)
-	staged := path + ".delete"
-	moved := false
-	if m.HasAudio {
-		if err := os.Rename(path, staged); err == nil {
-			moved = true
-		} else if !errors.Is(err, os.ErrNotExist) {
-			serverFailure(w, err)
-			return
-		}
-	}
-	if _, err := a.db.Exec("DELETE FROM meetings WHERE id=?", m.ID); err != nil {
-		if moved {
-			err = errors.Join(err, os.Rename(staged, path))
-		}
+	if err := a.deleteRecording(m); err != nil {
 		serverFailure(w, err)
 		return
-	}
-	if moved {
-		if err := os.Remove(staged); err != nil {
-			log.Printf("删除暂存音频失败: %v", err)
-		}
 	}
 	a.notify()
 	w.WriteHeader(204)
@@ -223,7 +204,10 @@ func (a *App) mutationAllowed(w http.ResponseWriter, id string) bool {
 // record dispatches one state transition for the active recorder.
 func (a *App) record(w http.ResponseWriter, r *http.Request) {
 	action := r.PathValue("action")
-	var opts CaptureOptions
+	var opts struct {
+		CaptureOptions
+		Live bool `json:"live"`
+	}
 	if action == "start" && r.ContentLength != 0 && !readJSON(w, r, &opts) {
 		return
 	}
@@ -236,7 +220,13 @@ func (a *App) record(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch action {
 	case "start":
-		err = a.startRecording(m, opts)
+		a.stopPreview()
+		err = a.startRecording(m, opts.CaptureOptions)
+		if err == nil && opts.Live {
+			a.startCaptions(m.ID)
+		}
+	case "mute", "unmute":
+		err = a.setMicMuted(m.ID, action == "mute")
 	case "pause":
 		err = a.togglePause(m.ID, "recording", "paused")
 	case "resume":
@@ -270,6 +260,8 @@ func (a *App) record(w http.ResponseWriter, r *http.Request) {
 func (a *App) enqueue(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Language string `json:"language"`
+		Diarize  *bool  `json:"diarize"`
+		Template string `json:"template"`
 	}
 	if r.ContentLength != 0 && !readJSON(w, r, &input) {
 		return
@@ -309,6 +301,23 @@ func (a *App) enqueue(w http.ResponseWriter, r *http.Request) {
 		serverFailure(w, err)
 		return
 	}
+	config.SummaryPrompt = ""
+	if kind == "summary" && input.Template != "" {
+		prompt, err := a.templatePrompt(input.Template)
+		if err != nil {
+			fail(w, 400, "纪要模板不存在，请重新选择")
+			return
+		}
+		config.SummaryPrompt = prompt
+	}
+	if input.Diarize != nil {
+		config.Diarize = *input.Diarize
+	}
+	config.Diarize = config.Diarize && kind == "transcription" && m.Mode != modeTranscript && config.ASRProvider == "sherpa"
+	if config.Diarize && a.resolveLocalModelDir("campplus", config) == "" {
+		fail(w, 409, "请先在「模型设置」下载 CAM++ 说话人模型")
+		return
+	}
 	if kind == "transcription" && config.ASRProvider == "sherpa" {
 		config.ASRModelDir = a.resolveLocalModelDir(config.ASRModel, config)
 		if config.ASRModelDir == "" {
@@ -341,6 +350,7 @@ func (a *App) editSegment(w http.ResponseWriter, r *http.Request) {
 		Text          *string `json:"text"`
 		Speaker       *string `json:"speaker"`
 		RenameSpeaker bool    `json:"rename_speaker"`
+		RestoreEcho   bool    `json:"restore_echo"`
 	}
 	if !readJSON(w, r, &input) {
 		return
@@ -357,6 +367,9 @@ func (a *App) editSegment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := &m.Segments[index]
+	if input.RestoreEcho {
+		s.Echo = false
+	}
 	if input.Text != nil {
 		value := strings.TrimSpace(*input.Text)
 		if value == "" {
@@ -388,14 +401,11 @@ func (a *App) editSegment(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	raw, err := json.Marshal(m.Segments)
-	if err == nil {
-		_, err = a.db.Exec("UPDATE meetings SET segments=? WHERE id=?", string(raw), m.ID)
-	}
-	if err != nil {
+	if err := a.storeEdit(m); err != nil {
 		serverFailure(w, err)
 		return
 	}
+	m.CanUndoEdit = true
 	a.notify()
 	respondMeeting(w, m)
 }
@@ -410,7 +420,18 @@ func (a *App) audio(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "会议暂无音频")
 		return
 	}
-	f, err := os.Open(filepath.Join(a.dir, "audio", m.audio))
+	path := filepath.Join(a.dir, "audio", m.audio)
+	filename := m.Title + filepath.Ext(m.audio)
+	if track := r.URL.Query().Get("track"); track != "" {
+		mic, system := a.recordingTracks(m.ID)
+		path = map[string]string{"mic": mic, "system": system}[track]
+		if path == "" {
+			fail(w, 404, "未找到独立音轨")
+			return
+		}
+		filename = m.Title + map[string]string{"mic": " - 本地.wav", "system": " - 远端.wav"}[track]
+	}
+	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		fail(w, 404, "音频文件不存在")
 		return
@@ -426,7 +447,7 @@ func (a *App) audio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Get("download") == "1" {
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": m.Title + filepath.Ext(m.audio)}))
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
 	}
 	http.ServeContent(w, r, m.audio, info.ModTime(), f)
 }
@@ -451,9 +472,11 @@ func (a *App) getSettings(w http.ResponseWriter, r *http.Request) {
 func (a *App) putSettings(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Settings
-		ASRModelReady bool    `json:"asr_model_ready"` // Computed on read, accepted for round-tripping settings.
-		ASRKey        *string `json:"asr_api_key"`
-		LLMKey        *string `json:"llm_api_key"`
+		CampPlusReady   bool    `json:"campplus_ready"`
+		SenseVoiceReady bool    `json:"sensevoice_ready"`
+		ASRModelReady   bool    `json:"asr_model_ready"` // Computed on read, accepted for round-tripping settings.
+		ASRKey          *string `json:"asr_api_key"`
+		LLMKey          *string `json:"llm_api_key"`
 	}
 	if !readJSON(w, r, &input) {
 		return
@@ -463,6 +486,7 @@ func (a *App) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	config := input.Settings
+	config.SummaryPrompt = ""
 	if profile, ok := summaryProfile(config.Provider); ok && profile.url != "" {
 		config.LLMURL = ""
 	}
@@ -488,6 +512,16 @@ func (a *App) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		changes = append(changes, credentialChange{scope: field.scope, key: key})
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !canManageCredentials(r) {
+		previous, err := a.settings()
+		if err != nil {
+			serverFailure(w, err)
+			return
+		}
+		config.MeetingWatch = previous.MeetingWatch
+	}
 	if err := a.saveSettings(config, changes...); err != nil {
 		serverFailure(w, err)
 		return
@@ -496,13 +530,44 @@ func (a *App) putSettings(w http.ResponseWriter, r *http.Request) {
 	a.respondSettings(w, r, config)
 }
 
+// setMeetingWatch changes the desktop opt-in without overwriting concurrent provider edits.
+func (a *App) setMeetingWatch(w http.ResponseWriter, r *http.Request) {
+	if !canManageCredentials(r) {
+		fail(w, 403, "请在本机配置会议提醒")
+		return
+	}
+	var input struct {
+		Enabled bool `json:"enabled"`
+	}
+	if !readJSON(w, r, &input) {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	cfg, err := a.settings()
+	if err == nil {
+		cfg.MeetingWatch = input.Enabled
+		err = a.saveSettings(cfg)
+	}
+	if err != nil {
+		serverFailure(w, err)
+		return
+	}
+	a.notify()
+	w.WriteHeader(204)
+}
+
 // respondSettings includes availability for the selected model without storing it in the settings.
 func (a *App) respondSettings(w http.ResponseWriter, r *http.Request, config Settings) {
 	view := struct {
 		Settings
-		ASRModelReady bool              `json:"asr_model_ready"`
-		Credentials   *credentialStatus `json:"credentials,omitempty"`
+		CampPlusReady   bool              `json:"campplus_ready"`
+		SenseVoiceReady bool              `json:"sensevoice_ready"`
+		ASRModelReady   bool              `json:"asr_model_ready"`
+		Credentials     *credentialStatus `json:"credentials,omitempty"`
 	}{Settings: config, ASRModelReady: config.ASRProvider != "sherpa" || a.resolveLocalModelDir(config.ASRModel, config) != ""}
+	view.CampPlusReady = a.resolveLocalModelDir("campplus", config) != ""
+	view.SenseVoiceReady = a.resolveLocalModelDir("sensevoice", config) != ""
 	if r.URL.Query().Get("credentials") == "1" {
 		status := credentialStatus{CanManage: canManageCredentials(r)}
 		if status.CanManage {
@@ -517,6 +582,7 @@ func (a *App) respondSettings(w http.ResponseWriter, r *http.Request, config Set
 }
 
 type browserEvent struct {
+	Live           *liveView           `json:"live,omitempty"`
 	Revision       uint64              `json:"revision"`
 	Recording      recordView          `json:"recording"`
 	Transcriptions *transcriptionQueue `json:"transcriptions,omitempty"`
@@ -540,9 +606,16 @@ func (a *App) events(w http.ResponseWriter, r *http.Request) {
 	lastSent := time.Time{}
 	for {
 		event := browserEvent{Revision: a.revision.Load(), Recording: a.liveRecording()}
+		live := a.live.Load()
+		if live != nil && live.MeetingID != event.Recording.MeetingID {
+			live = nil
+		}
 		progress := a.transcriptions.revision.Load()
 		refreshQueue := event.Revision != previous.Revision || progress != previousProgress || time.Since(lastSent) >= 20*time.Second
-		if refreshQueue || event.Recording != previous.Recording {
+		if refreshQueue || event.Recording != previous.Recording || previous.Live != live {
+			if refreshQueue || previous.Live != live {
+				event.Live = live
+			}
 			if refreshQueue {
 				event.Transcriptions, err = a.liveTranscriptions(ctx)
 				if err != nil && ctx.Err() == nil {
@@ -556,6 +629,7 @@ func (a *App) events(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			previous, previousProgress, lastSent = event, progress, time.Now()
+			previous.Live = live
 		}
 		select {
 		case <-ctx.Done():

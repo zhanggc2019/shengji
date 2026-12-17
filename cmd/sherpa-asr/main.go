@@ -21,12 +21,14 @@ import (
 )
 
 type options struct {
-	family   string
-	dir      string
-	audio    string
-	language string
-	threads  int
-	progress bool
+	family     string
+	speakerDir string
+	track      string
+	dir        string
+	audio      string
+	language   string
+	threads    int
+	progress   bool
 }
 
 const pcmRate = 16000
@@ -37,6 +39,7 @@ func main() {
 	flag.StringVar(&opt.family, "family", "sensevoice", "sensevoice, paraformer or qwen3-asr")
 	flag.StringVar(&opt.dir, "model-dir", "", "directory containing the ONNX model package")
 	flag.StringVar(&opt.audio, "audio", "", "input PCM16 mono WAV")
+	flag.StringVar(&opt.speakerDir, "speaker-dir", "", "directory containing CAM++ and Silero VAD")
 	flag.StringVar(&opt.language, "language", "auto", "recognition language")
 	flag.Parse()
 	opt.threads = min(4, runtime.NumCPU())
@@ -44,6 +47,10 @@ func main() {
 		opt.threads = min(opt.threads, threads)
 	}
 	opt.progress = os.Getenv("SHENGJI_ASR_PROGRESS") == "1"
+	opt.track = os.Getenv("SHENGJI_ASR_TRACK")
+	if runLive(opt) {
+		return
+	}
 	segments, err := recognize(opt)
 	if err == nil {
 		err = json.NewEncoder(os.Stdout).Encode(segments)
@@ -128,48 +135,68 @@ func qwen3LanguageHint(language string) string {
 	}[strings.ToLower(strings.TrimSpace(language))]
 }
 
-// recognize reads WAV and limits inference to short spans of audio.
+// recognize runs one channel through speech detection, ASR and optional meeting-local speaker clustering.
 func recognize(opt options) ([]transcript.Segment, error) {
-	wave := sherpa.ReadWave(opt.audio)
-	if wave == nil || wave.SampleRate < 1 || len(wave.Samples) == 0 {
-		return nil, errors.New("本机模式需要 16 位单声道 PCM WAV")
+	audio, err := openAudio(opt.audio, opt.speakerDir != "")
+	if err != nil {
+		return nil, err
 	}
-	report := waveProgress(wave, opt.progress)
+	if audio.file != nil {
+		defer audio.file.Close()
+	}
+	report := waveProgress(audio, opt.progress)
 	report(0)
 	rec, err := makeRecognizer(opt)
 	if err != nil {
 		return nil, err
 	}
 	defer sherpa.DeleteOfflineRecognizer(rec)
-	var languageHint string
+	decoder := speechDecoder{rec: rec, rate: audio.rate, lines: []transcript.Segment{}}
 	if opt.family == asrmodel.Qwen3 {
-		languageHint = qwen3LanguageHint(opt.language)
+		decoder.language = qwen3LanguageHint(opt.language)
 	}
 	vadPath := filepath.Join(opt.dir, "silero_vad.onnx")
-	if _, err = os.Stat(vadPath); err == nil && wave.SampleRate == pcmRate {
-		return detectSpeech(rec, wave, vadPath, languageHint, report)
-	}
-	// Short fixed spans bound model memory when the optional VAD file is absent.
-	result := []transcript.Segment{}
-	step := wave.SampleRate * 25
-	for start := 0; start < len(wave.Samples); start += step {
-		end := min(start+step, len(wave.Samples))
-		segment, err := decode(rec, wave.Samples[start:end], start, wave.SampleRate, languageHint)
-		if err != nil {
-			return nil, err
+	_, vadErr := os.Stat(vadPath)
+	if opt.speakerDir != "" {
+		vadPath = filepath.Join(opt.speakerDir, "silero_vad.onnx")
+		if opt.track != "mic" {
+			decoder.extractor = sherpa.NewSpeakerEmbeddingExtractor(&sherpa.SpeakerEmbeddingExtractorConfig{
+				Model: filepath.Join(opt.speakerDir, "campplus.onnx"), NumThreads: opt.threads, Provider: "cpu",
+			})
+			if decoder.extractor == nil {
+				return nil, errors.New("无法加载 CAM++ 说话人分离模型，请重新下载")
+			}
+			defer sherpa.DeleteSpeakerEmbeddingExtractor(decoder.extractor)
 		}
-		if segment.Text != "" {
-			result = append(result, segment)
-		}
-		report(end)
 	}
-	return result, nil
+	switch {
+	case opt.speakerDir != "" || (vadErr == nil && audio.rate == pcmRate):
+		err = detectSpeech(audio, vadPath, decoder.turn, report)
+	case opt.track != "" && audio.rate == pcmRate:
+		err = detectTrackActivity(audio, decoder.turn, report)
+	default:
+		err = audio.blocks(audio.rate*25, func(start int, samples []float32) error {
+			if err := decoder.turn(start, samples); err != nil {
+				return err
+			}
+			report(start + len(samples))
+			return nil
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	if decoder.extractor != nil {
+		transcript.AssignSpeakers(decoder.lines, decoder.features)
+	}
+	report(audio.count)
+	return decoder.lines, nil
 }
 
 // waveProgress sends throttled audio offsets without mixing updates into the final JSON result.
-func waveProgress(wave *sherpa.Wave, enabled bool) func(int) {
+func waveProgress(audio *audioInput, enabled bool) func(int) {
 	var sent time.Time
-	samples, rate := len(wave.Samples), float64(wave.SampleRate)
+	samples, rate := audio.count, float64(audio.rate)
 	return func(processed int) {
 		if !enabled || (processed != samples && time.Since(sent) < time.Second) {
 			return
@@ -181,38 +208,32 @@ func waveProgress(wave *sherpa.Wave, enabled bool) func(int) {
 	}
 }
 
-// detectSpeech follows Sherpa's VAD plus offline ASR pattern with bounded speech spans.
-func detectSpeech(rec *sherpa.OfflineRecognizer, wave *sherpa.Wave, vadPath, languageHint string, report func(int)) ([]transcript.Segment, error) {
+// detectSpeech emits bounded utterances with absolute offsets from Silero's VAD.
+func detectSpeech(audio *audioInput, vadPath string, consume func(int, []float32) error, report func(int)) error {
+	const step = 512
 	config := sherpa.VadModelConfig{
-		SileroVad:  sherpa.SileroVadModelConfig{Model: vadPath, Threshold: 0.5, MinSilenceDuration: 0.35, MinSpeechDuration: 0.2, WindowSize: 512, MaxSpeechDuration: 25},
+		SileroVad:  sherpa.SileroVadModelConfig{Model: vadPath, Threshold: 0.5, MinSilenceDuration: 0.3, MinSpeechDuration: 0.18, WindowSize: step, MaxSpeechDuration: 14},
 		SampleRate: pcmRate, NumThreads: 1, Provider: "cpu",
 	}
 	vad := sherpa.NewVoiceActivityDetector(&config, 30)
 	if vad == nil {
-		return nil, errors.New("无法加载 Silero VAD 模型")
+		return errors.New("无法加载 Silero VAD 模型，请重新下载")
 	}
 	defer sherpa.DeleteVoiceActivityDetector(vad)
-	output := []transcript.Segment{}
 	drain := func() error {
 		for !vad.IsEmpty() {
-			speech := vad.Front()
+			voice := vad.Front()
 			vad.Pop()
-			if len(speech.Samples) == 0 {
+			if voice.Start < 0 || voice.Start >= audio.count || len(voice.Samples) == 0 {
 				continue
 			}
-			segment, err := decode(rec, speech.Samples, speech.Start, wave.SampleRate, languageHint)
-			if err != nil {
+			if err := consume(voice.Start, voice.Samples[:min(len(voice.Samples), audio.count-voice.Start)]); err != nil {
 				return err
-			}
-			if segment.Text != "" {
-				output = append(output, segment)
 			}
 		}
 		return nil
 	}
-	const step = 512
-	for start := 0; start < len(wave.Samples); start += step {
-		samples := wave.Samples[start:min(start+step, len(wave.Samples))]
+	err := audio.blocks(step, func(start int, samples []float32) error {
 		if len(samples) < step {
 			block := make([]float32, step)
 			copy(block, samples)
@@ -220,16 +241,16 @@ func detectSpeech(rec *sherpa.OfflineRecognizer, wave *sherpa.Wave, vadPath, lan
 		}
 		vad.AcceptWaveform(samples)
 		if err := drain(); err != nil {
-			return nil, err
+			return err
 		}
 		report(start)
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	vad.Flush()
-	if err := drain(); err != nil {
-		return nil, err
-	}
-	report(len(wave.Samples))
-	return output, nil
+	return drain()
 }
 
 // decode converts inference output into timed segments and only uses tokens with genuine model timestamps.

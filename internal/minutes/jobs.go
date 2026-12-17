@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -121,11 +120,13 @@ func (a *App) runJob(job Job) error {
 				}
 				config.asrProgress = func(progress transcript.Progress) { a.transcriptions.update(job.ID, progress) }
 				var elapsed int64
-				segments, elapsed, err = a.transcribe(a.ctx, config, filepath.Join(a.dir, "audio", m.audio), job.Language)
+				segments, elapsed, err = a.transcribeMeeting(a.ctx, config, m, job.Language)
 				job.TranscriptionMetrics = &TranscriptionMetrics{AudioSeconds: m.Duration, ElapsedMS: elapsed}
 				if m.Mode == modeTranscript {
 					for i := range segments {
 						segments[i].Speaker = ""
+						segments[i].Source = ""
+						segments[i].Echo = false
 					}
 				}
 				if err == nil && len(segments) == 0 {
@@ -168,6 +169,9 @@ func (a *App) commitJob(job Job, segments []Segment, summary string) error {
 		data, err = json.Marshal(segments)
 		if err == nil {
 			_, err = tx.Exec("UPDATE meetings SET segments=?,summary='' WHERE id=?", string(data), job.MeetingID)
+		}
+		if err == nil {
+			_, err = tx.Exec("DELETE FROM transcript_undo WHERE meeting_id=?", job.MeetingID)
 		}
 	} else {
 		_, err = tx.Exec("UPDATE meetings SET summary=? WHERE id=?", summary, job.MeetingID)

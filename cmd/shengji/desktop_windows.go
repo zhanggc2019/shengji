@@ -20,10 +20,12 @@ import (
 )
 
 type desktopSession struct {
-	app     *application.App
-	window  atomic.Pointer[application.WebviewWindow]
-	updater desktopUpdater
-	origin  string
+	app      *application.App
+	window   atomic.Pointer[application.WebviewWindow]
+	updater  desktopUpdater
+	watch    desktopWatch
+	captions captionWindow
+	origin   string
 }
 
 // newDesktopSession registers reactivation before opening the listener or SQLite library.
@@ -71,12 +73,28 @@ func desktopWindowOptions(url string, screen *application.Screen) application.We
 
 // handleDesktopMessage accepts native commands only from this session's workspace.
 func (session *desktopSession) handleDesktopMessage(window application.Window, message string, source *application.OriginInfo) {
-	if window != session.window.Load() || source == nil || !updatePage(source.Origin, session.origin) || !updatePage(source.TopOrigin, session.origin) {
+	if source == nil || !updatePage(source.Origin, session.origin) || !updatePage(source.TopOrigin, session.origin) {
+		return
+	}
+	if window != session.window.Load() {
+		if overlay := session.captions.window.Load(); overlay != nil && window == overlay {
+			session.handleCaptionMessage(overlay, message)
+		}
 		return
 	}
 	switch message {
 	case "shengji:theme:light", "shengji:theme:dark", "shengji:theme:contrast":
 		setWindowTheme(windows.HWND(uintptr(window.NativeWindow())), strings.TrimPrefix(message, "shengji:theme:"))
+	case "shengji:captions:open":
+		session.openCaptions()
+	case "shengji:captions:close":
+		if overlay := session.captions.window.Load(); overlay != nil {
+			overlay.Close()
+		}
+	case "shengji:watch:on", "shengji:watch:off":
+		session.setMeetingWatch(message == "shengji:watch:on")
+	case "shengji:watch:attention":
+		session.requestMeetingAttention()
 	case "shengji:update:status":
 		session.publishUpdate()
 	case "shengji:update:download":
@@ -114,6 +132,9 @@ func setWindowTheme(hwnd windows.HWND, theme string) {
 // showWindow brings the existing workspace to the front.
 func (session *desktopSession) showWindow() {
 	if window := session.window.Load(); window != nil {
+		if window.IsMinimised() {
+			window.UnMinimise()
+		}
 		window.Show()
 		window.Focus()
 	}
@@ -149,12 +170,13 @@ func (session *desktopSession) run(ctx context.Context, address string, icon []b
 		}
 	}
 	session.origin = address
-	updateCtx, cancelUpdates := context.WithCancel(ctx)
+	desktopCtx, cancelDesktop := context.WithCancel(ctx)
 	defer func() {
-		cancelUpdates()
+		cancelDesktop()
 		session.closeUpdate()
 	}()
-	session.updater.ctx = updateCtx
+	session.updater.ctx = desktopCtx
+	session.watch.ctx = desktopCtx
 	session.updater.directory = registeredInstallDir()
 	session.updater.view = updateView{CanInstall: session.updater.directory != "", Phase: "idle"}
 	// Wails populates the DPI-adjusted screen work areas before this event.
@@ -162,7 +184,13 @@ func (session *desktopSession) run(ctx context.Context, address string, icon []b
 		window := app.Window.NewWithOptions(desktopWindowOptions(address, app.Screen.GetPrimary()))
 		window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 			e.Cancel()
+			session.watch.restore.Store(false)
 			window.Hide()
+		})
+		window.OnWindowEvent(events.Common.WindowUnMinimise, func(*application.WindowEvent) {
+			if session.watch.restore.Swap(false) {
+				window.Show()
+			}
 		})
 		session.window.Store(window)
 		window.OnWindowEvent(events.Common.WindowShow, func(*application.WindowEvent) {

@@ -14,7 +14,7 @@ const importFFmpegMessages = {
   unusable: "FFmpeg 无法启动。请按安装指引检查路径和版本，再点击「重新检测」。",
   unknown: "暂时无法检测 FFmpeg。请确认声记仍在运行，再点击「重新检测」。",
 };
-const localSpeakerHelp = "声记本机转录的发言人需手动标注。";
+const localSpeakerHelp = "可搭配 CAM++ 离线区分发言人。未开启时，单轨发言人需手动标注。";
 const localModelHelp = new Map([
   ["sensevoice", {
     name: "SenseVoice",
@@ -298,7 +298,7 @@ function renderASRStatus(config) {
   const model = service?.local ? localModelHelp.get(config.asr_model)?.name || config.asr_model : config.asr_model;
   const label = service?.local ? "离线" : service?.name || config.asr_provider;
   state.asrNeedsModel = Boolean(service?.local && !config.asr_model_ready);
-  $("transcribe-speaker-hint").textContent = service?.local ? localSpeakerHelp : "";
+  applyOnlineSettings(config);
   const status = $("active-asr");
   status.textContent = label + " · " + model;
   status.title = "转录模型：" + status.textContent;
@@ -327,6 +327,7 @@ function connect() {
   socket.onmessage = (message) => {
     const event = JSON.parse(message.data);
     state.recording = event.recording;
+    updateCaptions(event);
     if (event.transcriptions) renderTranscriptionQueue(event.transcriptions);
     renderControls();
     if (event.revision !== state.revision) {
@@ -475,6 +476,7 @@ function renderTranscriptionTask() {
 
 // renderMeeting updates the view without resetting a playing recording or unsaved notes.
 function renderMeeting(meeting) {
+  prepareRecording(meeting);
   state.meeting = meeting;
   $("detail").hidden = !meeting;
   renderLibraryState();
@@ -490,12 +492,12 @@ function renderMeeting(meeting) {
     (meeting.recording === "recovered" ? " · 已恢复录音" : "");
   document.querySelector(".tabs").hidden = transcriptOnly;
   if (transcriptOnly) showPanel("transcript");
-  const audioURL = pathFor() + "/audio";
+  const audioURL = playbackURL();
   player.hidden = !meeting.has_audio;
   $("download-audio").hidden = !meeting.has_audio;
   if (meeting.has_audio) {
     if (player.getAttribute("src") !== audioURL) player.src = audioURL;
-    $("download-audio").href = audioURL + "?download=1";
+    $("download-audio").href = audioURL + ($("play-track").value ? "&" : "?") + "download=1";
   } else if (player.hasAttribute("src")) {
     player.pause();
     player.removeAttribute("src");
@@ -505,6 +507,7 @@ function renderMeeting(meeting) {
   if ($("notes").value !== notes) $("notes").value = notes;
   renderTranscriptionInfo(meeting);
   renderSegments(meeting.segments || []);
+  renderMarks(meeting);
   renderSummary(meeting.summary_html, meeting.summary);
   renderJob("transcription", "transcribe-status");
   renderJob("summary", "summary-status");
@@ -572,7 +575,7 @@ function renderRecorder(current, active, owns, hasAudio, pending) {
   const audioText = owns ? (current.state === "error" ? "录音中断，仍可保存" : liveText) : active ? "正在录制另一场会议" : "待录音";
   if (audioStatus.textContent !== audioText) audioStatus.textContent = audioText;
   const error = $("audio-error");
-  const message = owns ? current.error || "" : "";
+  const message = owns ? current.error || current.warning || "" : "";
   if (error.textContent !== message) error.textContent = message;
   error.hidden = !message;
   const timer = $("duration");
@@ -602,6 +605,7 @@ function renderControls() {
     (meeting?.jobs || []).some((job) => job.state === "running" || job.state === "queued");
   const hasAudio = Boolean(meeting?.has_audio);
   renderRecorder(current, active, owns, hasAudio, pending);
+  renderOnlineControls(meeting, current, active, owns, pending);
   $("save-notes").disabled = !meeting || (state.noteDrafts.get(meeting.id) ?? meeting.notes) === meeting.notes;
   $("delete-button").disabled = owns || pending;
   const hasTranscript = Boolean(meeting?.segments?.length);
@@ -626,7 +630,6 @@ function renderControls() {
   $("transcribe-button").classList.toggle("primary", !hasTranscript);
   $("transcribe-settings").hidden = !needsModel;
   $("transcribe-setup-hint").hidden = !needsModel || hasTranscript;
-  $("transcribe-speaker-hint").hidden = !hasAudio || meeting?.mode === "transcript" || pending;
   $("transcribe-settings").classList.toggle("primary", !hasTranscript);
   const empty = $("transcript").querySelector(".empty-text");
   if (empty) {
@@ -695,13 +698,26 @@ function renderSegments(segments) {
   if (!segments.length) transcript.append(elem("p", "暂无转录。录制或导入音视频后可生成。", "empty-text"));
   for (const [index, segment] of segments.entries()) {
     const row = elem("div", undefined, "segment");
+    if (segment.echo) {
+      row.classList.add("echo-line");
+      row.hidden = !online.showEcho;
+    }
     const meta = elem("div", undefined, "segment-meta");
     const stamp = elem("button", formatClock(segment.start), "stamp");
     stamp.title = "播放此处";
     stamp.disabled = !(segment.end > segment.start);
     stamp.addEventListener("click", () => seek(segment.start));
     meta.append(stamp);
-    if (state.meeting.mode !== "transcript") meta.append(elem("small", segment.speaker || "发言人"));
+    if (state.meeting.mode !== "transcript") {
+      meta.append(elem("small", segment.speaker || "发言人"));
+      const source = {mic:"本地", system:"远端"}[segment.source];
+      if (source && !segment.speaker?.startsWith(source)) meta.append(elem("span", source, "field-hint"));
+    }
+    if (segment.echo) {
+      const restore = elem("button", "恢复原文", "quiet");
+      restore.onclick = () => run(async () => renderMeeting(await api(pathFor() + "/segments/" + index, "PATCH", {restore_echo:true})));
+      meta.append(elem("span", "疑似回声", "field-hint"), restore);
+    }
     const paragraph = elem("p");
     appendTimedText(paragraph, segment);
     const edit = elem("button", undefined, "quiet segment-edit");
@@ -769,7 +785,8 @@ function highlight() {
   const player = $("audio-player");
   const segments = state.meeting?.segments || [];
   const now = player.currentTime;
-  const index = segments.findIndex((segment) => segment.start <= now && now < segment.end);
+  const index = segments.findIndex((segment) => (!segment.echo || online.showEcho) &&
+    (!$("play-track").value || !segment.source || segment.source === $("play-track").value) && segment.start <= now && now < segment.end);
   const row = index < 0 ? null : $("transcript").children[index];
   if (state.lastLine !== row) {
     state.lastLine?.classList.remove("active");
@@ -788,7 +805,8 @@ function highlight() {
 
 // record sends only control commands over HTTP; status is shared through the event stream.
 async function record(action) {
-  const options = action === "start" ? {system_audio: $("system-audio").checked, auto_gain: $("auto-gain").checked} : undefined;
+  stopAudioCheck();
+  const options = action === "start" ? {...captureOptions(), live: $("live-enabled").checked} : undefined;
   try { renderMeeting(await api(pathFor() + "/record/" + action, "POST", options)); }
   finally { await refreshList(); }
 }
@@ -796,7 +814,9 @@ async function record(action) {
 // startJob submits background work and refreshes its durable status.
 async function startJob(kind) {
   try {
-    await api(pathFor() + "/jobs/" + kind, "POST", kind === "transcription" ? {language: $("language").value} : undefined);
+    await api(pathFor() + "/jobs/" + kind, "POST", kind === "transcription" ?
+      {language: $("language").value, diarize: !$("diarize-option").hidden && $("diarize").checked} :
+      {template: $("summary-template").value});
   } catch (error) {
     if (kind === "transcription") await refreshASRStatus().catch(() => {});
     throw error;
@@ -823,6 +843,8 @@ function openSegment(index) {
   const transcriptOnly = state.meeting.mode === "transcript";
   $("segment-speaker-label").hidden = $("segment-speaker").hidden = $("segment-rename-label").hidden = transcriptOnly;
   $("segment-speaker").value = segment.speaker || "";
+  $("speaker-edit-help").hidden = transcriptOnly;
+  $("speaker-names").replaceChildren(...Array.from(new Set(state.meeting.segments.map(s => s.speaker).filter(Boolean)), name => new Option(name, name)));
   $("segment-text").value = segment.text;
   $("segment-rename").checked = false;
   $("segment-dialog").showModal();
@@ -837,6 +859,9 @@ async function openSettings(focusModel = false) {
   state.asrProfiles = profiles;
   state.summaryProfiles = summaries;
   state.savedModelSettings = config;
+  $("default-diarize").checked = Boolean(config.diarize);
+  $("settings-watch").checked = Boolean(config.meeting_watch);
+  void updateSpeakerModel();
   $("asr-provider").replaceChildren(...profiles.map((profile) => {
     const option = elem("option", profile.name);
     option.value = profile.id;
@@ -1450,6 +1475,7 @@ function syncToolbarInset() {
 // wireEvents binds the shared browser UI to the local Go API.
 function wireEvents() {
   wireLibrary();
+  wireOnline();
   new ResizeObserver(syncToolbarInset).observe(document.querySelector(".meeting-toolbar"));
   window.addEventListener("resize", syncToolbarInset);
   $("new-button").onclick = $("empty-new").onclick = () => openMeetingDialog();
@@ -1527,7 +1553,14 @@ function wireEvents() {
   $("stop-button").onclick = () => run(() => record("stop"));
   $("audio-player").addEventListener("timeupdate", highlight);
   $("audio-player").addEventListener("loadedmetadata", recordAudioDuration);
-  $("transcribe-button").onclick = () => run(() => startJob("transcription"));
+  $("transcribe-button").onclick = () => {
+    if (!state.meeting.segments?.length) return run(() => startJob("transcription"));
+    const id = state.id;
+    confirmRemoval("重新转录", "成功后将替换原文、已校对的发言人和 AI 纪要。录音、笔记和重点会保留。", async () => {
+      if (id === state.id) await startJob("transcription");
+    });
+    $("confirm-action").textContent = "确认重新转录";
+  };
   $("summary-button").onclick = () => run(() => startJob("summary"));
   $("notes").oninput = () => {
     const notes = $("notes").value;
@@ -1591,6 +1624,8 @@ function wireEvents() {
   onSubmit("settings-form", async (form) => {
     const config = Object.fromEntries(new FormData(form));
     const previous = state.savedModelSettings;
+    config.meeting_watch = $("settings-watch").checked;
+    config.diarize = $("default-diarize").checked;
     if (config.asr_provider === "sherpa" && config.asr_model === previous.asr_model) {
       config.asr_model_dir = previous.asr_model_dir;
     }
@@ -1606,11 +1641,15 @@ function wireEvents() {
   });
 }
 
-wireEvents();
-connectDesktopUpdates();
-connect();
-window.setInterval(() => {
-  if (state.transcriptionTasks.get(state.id)?.state === "running") renderTranscriptionTask();
-}, 1000);
-run(refreshCurrent, true);
-void loadAppInfo();
+if (isCompanion) {
+  startCompanion();
+} else {
+  wireEvents();
+  connectDesktopUpdates();
+  connect();
+  window.setInterval(() => {
+    if (state.transcriptionTasks.get(state.id)?.state === "running") renderTranscriptionTask();
+  }, 1000);
+  run(refreshCurrent, true);
+  void loadAppInfo();
+}

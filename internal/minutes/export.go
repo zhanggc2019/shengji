@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -23,6 +24,9 @@ func (a *App) export(w http.ResponseWriter, r *http.Request) {
 	}
 	query := r.URL.Query()
 	format, part := query.Get("format"), query.Get("part")
+	if format != "json" {
+		m.Segments = slices.DeleteFunc(m.Segments, func(s Segment) bool { return s.Echo })
+	}
 	if format == "" {
 		format = "md"
 	}

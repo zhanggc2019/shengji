@@ -1,0 +1,99 @@
+/* Recording setup uses the same purple palette and text scale as the library. */
+.transport[data-state="idle"] { padding: 20px 22px; }
+.meeting-toolbar:has(.transport[data-state="idle"]) { position: static; }
+#audio-options { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); display: grid; gap: 14px; }
+.source-row, .source-choices, #record-tools, #watch-prompt, #captions header {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+}
+.source-row, #captions header { justify-content: space-between; }
+.source-choices { background: var(--hover); gap: 2px; border-radius: 10px; padding: 3px; }
+.source-choices label {
+  position: relative; justify-content: center; padding: 6px 15px; border-radius: 8px;
+  color: var(--secondary); cursor: pointer; font-weight: 500; font-size: 14px;
+}
+.source-choices input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.source-choices label:has(:checked) { background: var(--surface); color: var(--tint-ink); font-weight: 650; box-shadow: 0 1px 4px #1d12451c; }
+.source-choices label:has(:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+.device-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.device-grid div { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; }
+.device-grid:has(> [hidden]) div { grid-column: 1/-1; }
+.device-grid select { width: 100%; max-width: 100%; text-overflow: ellipsis; }
+.device-grid svg { color: var(--muted); }
+.device-grid meter { flex: 1; min-width: 0; max-width: 50%; }
+meter { appearance: none; border: 0; background: transparent; }
+meter::-webkit-meter-bar { height: 6px; border: 0; border-radius: 4px; background: var(--line); }
+meter::-webkit-meter-optimum-value { background: var(--accent); border-radius: 4px; }
+meter::-moz-meter-bar { background: var(--accent); border-radius: 4px; }
+.device-grid label { font-size: 14px; font-weight: 600; }
+#source-note { margin-top: -6px; }
+#check-message { color: var(--tint-ink); }
+#record-tools, #meters { margin-top: 14px; }
+#meters label { flex: 1; font-size: 14px; }
+#meters meter { flex: 1; }
+#record-tools button { min-height: 34px; }
+#mic-toggle { margin-right: auto; }
+main { position: relative; }
+#play-track { width: auto; }
+#watch-prompt {
+  position: absolute; z-index: 20; inset: 12px var(--workspace-gutter) auto; padding: 14px 18px; max-width: 620px; margin-inline: auto;
+  background: var(--surface); border: 1px solid var(--accent); border-radius: 12px; box-shadow: var(--overlay);
+}
+#watch-prompt span { flex: 1 1 240px; }
+#speaker-settings { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 12px; display: grid; gap: 8px; }
+#desktop-options { display: grid; gap: 4px; padding-bottom: 8px; }
+#summary-template { width: auto; max-width: min(172px, 65vw); text-overflow: ellipsis; }
+#template-dialog { width: min(520px, calc(100vw - 24px)); }
+#template-prompt { resize: vertical; line-height: 1.6; }
+#remove-template, #remove-mark { margin-right: auto; }
+#diarize-option, .transcript-info button, #live-setup, #audio-options .compact { font-size: 14px; }
+#diarize-option { color: var(--secondary); }
+.transcript-info button, #markers button, #live-setup, .echo-line button.quiet:not(.segment-edit) {
+  padding: 3px 6px; min-height: 30px; color: var(--tint-ink);
+}
+#captions { margin-bottom: 16px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+#captions header { margin-bottom: 12px; }
+#caption-lines p { display: flex; align-items: baseline; gap: 12px; padding: 6px 0; font-size: var(--reading-size); line-height: 1.6; }
+#caption-lines strong { font-size: 14px; flex: none; color: var(--tint-ink); }
+#caption-lines span { overflow-wrap: anywhere; }
+#caption-lines small { font-size: 12px; flex: none; }
+.draft, .echo-line { color: var(--muted); }
+#markers { margin: 12px 0 8px; }
+#mark-list strong { color: var(--secondary); font-size: 14px; font-weight: 600; flex: none; margin-right: 4px; }
+#mark-list { display: flex; align-items: center; gap: 6px; overflow-x: auto; max-width: 100%; scrollbar-width: thin; }
+.mark-item { display: flex; flex: none; background: var(--tint); border-radius: 8px; }
+.mark-item button:first-child { display: block; max-width: min(245px, 60vw); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+#companion, .overlay-page .workspace { display: none; }
+.overlay-page, .overlay-page body { overflow: hidden; height: 100%; }
+.overlay-page #companion {
+  display: block; height: 100%; padding: 0 14px; background: var(--surface); border: 1px solid var(--line);
+}
+#companion header { display: flex; align-items: center; height: 62px; gap: 6px; user-select: none; }
+#companion button { min-height: 34px; padding: 4px 9px; white-space: nowrap; }
+#companion #float-size, #companion #float-close { font-size: 20px; border-color: transparent; width: 34px; }
+#drag-area { flex: 1; display: flex; align-items: center; gap: 10px; cursor: move; height: 100%; }
+#drag-area .icon { color: var(--accent); width: 24px; height: 24px; }
+#float-clock { font-size: 16px; font-weight: 650; }
+.float-levels { display: grid; gap: 2px; margin-right: 8px; }
+.float-levels meter { height: 10px; width: 55px; }
+#float-text { border-top: 1px solid var(--line); padding: 7px 2px 0; line-height: 1.55; font-size: var(--reading-size); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+@media (max-width: 750px) {
+  .device-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .transport[data-state="idle"] { padding: 14px; }
+  .source-choices { flex: 1 1 auto; justify-content: stretch; }
+  .source-choices label { flex: 1; padding: 6px; white-space: nowrap; }
+}
+@media (max-width: 500px) {
+  #companion header { gap: 4px; }
+  #companion button { padding-inline: 5px; }
+  .float-levels, #drag-area .icon { display: none; }
+  #record-tools { gap: 6px; }
+  #record-tools button { padding-inline: 6px; }
+}
+@media (max-width: 366px) {
+  #float-main { display: none; }
+  .overlay-page #companion { padding-inline: 4px; }
+}
+@media (forced-colors: active) {
+  .source-choices label:has(:checked) { outline: 2px solid Highlight; }
+}
