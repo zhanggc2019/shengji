@@ -316,7 +316,13 @@ function renderOnlineControls(meeting, current, active, owns, pending) {
   if ($("mic-toggle").textContent !== micLabel) $("mic-toggle").textContent = micLabel;
   $("mic-meter").parentNode.hidden = Boolean(current.system_only);
   $("system-meter").parentNode.hidden = !current.system_audio;
-  $("captions").hidden = !owns || !online.captions;
+  const captions = owns && Boolean(online.captions);
+  if ($("captions").hidden === captions) {
+    $("captions").hidden = !captions;
+    $("transcript-label").textContent = captions ? "实时字幕" : "转录";
+    $("live-review").hidden = !captions;
+    updateReadingContext();
+  }
   $("transcript").hidden = owns && Boolean(online.captions);
   const local = online.config.asr_provider === "sherpa";
   const canIdentify = meeting?.has_audio && meeting.mode !== "transcript" && local && !state.asrNeedsModel;
@@ -383,12 +389,14 @@ async function configureOffline(speaker) {
   if ($("asr-provider").value !== "sherpa") {
     $("asr-provider").value = "sherpa";
     updateASRSettings(true);
+    $("settings-form").dataset.modelChanged = "true";
   }
   if (speaker) {
     $("speaker-settings").scrollIntoView({block:"nearest"});
     $("speaker-download").focus({preventScroll:true});
   } else {
     $("asr-local-model").value = "sensevoice";
+    $("settings-form").dataset.modelChanged = "true";
     updateLocalModelHelp();
   }
 }
@@ -427,7 +435,9 @@ function renderMarks(meeting) {
   $("mark-list").replaceChildren(elem("strong","重点"), ...(meeting.marks || []).map(mark => {
     const item = elem("div", "", "mark-item");
     const time = formatClock(mark.seconds);
-    const jump = elem("button", time + (mark.note ? " " + mark.note : ""), "quiet");
+    const jump = elem("button", "", "quiet");
+    jump.append(elem("time", time));
+    if (mark.note) jump.append(" " + mark.note);
     jump.title = jump.textContent;
     jump.disabled = !meeting.has_audio;
     jump.onclick = () => playMark(mark.seconds);
@@ -491,7 +501,10 @@ function wireOnline() {
   };
   $("undo-edit").onclick = () => run(async () => renderMeeting(await api(pathFor() + "/undo-edit", "POST")));
   $("live-setup").onclick = () => run(() => configureOffline(false));
-  $("speaker-setup").onclick = () => run(() => configureOffline(true));
+  $("speaker-setup").onclick = () => {
+    if ($("confirm-dialog").open) $("confirm-dialog").close();
+    run(() => configureOffline(true));
+  };
   $("speaker-download").onclick = () => updateSpeakerModel(true);
   $("speaker-remove").onclick = () => confirmRemoval("卸载模型", "将删除本机 CAM++ 和配套语音检测文件，已生成的原文会保留。", async () => {
     await api("/api/asr/models/campplus", "DELETE");

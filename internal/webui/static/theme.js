@@ -1,7 +1,14 @@
 "use strict";
 
 const themeKey = "shengji.theme";
+const densityKey = "shengji.transcriptDensity";
 const readingSizeKey = "shengji.readingSize";
+const fontFamilyKey = "shengji.fontFamily";
+// Labels for installed families that the browser may identify by an English name.
+const fontAliases = new Map([
+  ["Microsoft YaHei", "微软雅黑"], ["Microsoft YaHei UI", "微软雅黑 UI"], ["SimSun", "宋体"],
+  ["NSimSun", "新宋体"], ["SimHei", "黑体"], ["KaiTi", "楷体"], ["FangSong", "仿宋"], ["DengXian", "等线"],
+]);
 const forcedColors = matchMedia("(forced-colors: active)");
 const isCompanion = new URLSearchParams(location.search).get("overlay") === "1";
 if (isCompanion) document.documentElement.classList.add("overlay-page");
@@ -49,28 +56,61 @@ function applyReadingSize(size) {
   if (choice) choice.checked = true;
 }
 
-// restoreDisplayPreferences applies the same palette on every platform before first paint.
+// applyDensity keeps the original layout available without changing reading size or exports.
+function applyDensity(value) {
+  const density = ["loose", "comfort", "compact"].includes(value) ? value : "comfort";
+  document.documentElement.dataset.density = density;
+  const choice = document.querySelector('input[name="density"][value="' + density + '"]');
+  if (choice) choice.checked = true;
+}
+
+// preferredFontFamily reads the preference from this WebView or browser profile only.
+function preferredFontFamily() {
+  try { return localStorage.getItem(fontFamilyKey) || ""; }
+  catch { return ""; }
+}
+
+// uiFontStack quotes a family as one CSS string and preserves fallbacks for missing fonts or glyphs.
+function uiFontStack(family) {
+  return family ? JSON.stringify(family) + ", var(--default-ui-font)" : "var(--default-ui-font)";
+}
+
+// applyFontFamily updates both the workspace and the current label in the display menu.
+function applyFontFamily(family) {
+  document.documentElement.style.setProperty("--ui-font", uiFontStack(family));
+  const label = document.getElementById("current-font");
+  if (label) label.textContent = fontAliases.get(family) || family || "默认字体";
+}
+
+// restoreDisplayPreferences applies the same palette and local type choices before first paint.
 function restoreDisplayPreferences() {
   applyTheme(preferredTheme());
-  let size;
-  try { size = localStorage.getItem(readingSizeKey); } catch {}
+  applyFontFamily(preferredFontFamily());
+  let size, density;
+  try {
+    size = localStorage.getItem(readingSizeKey);
+    density = localStorage.getItem(densityKey);
+  } catch {}
+  applyDensity(density);
   applyReadingSize(size);
 }
 
-// saveReadingSize also works in a browser profile with persistent storage disabled.
-function saveReadingSize(event) {
-  const size = event.target.value;
-  applyReadingSize(size);
-  try { localStorage.setItem(readingSizeKey, size); } catch {}
+// saveReadingPreference applies toolbar changes even with browser storage disabled.
+function saveReadingPreference(event) {
+  const {name, value} = event.target;
+  if (name === "density") applyDensity(value);
+  else if (name === "reading-size") applyReadingSize(value);
+  else return;
+  try { localStorage.setItem(name === "density" ? densityKey : readingSizeKey, value); } catch {}
 }
 
 restoreDisplayPreferences();
 document.addEventListener("DOMContentLoaded", () => {
   restoreDisplayPreferences();
   forcedColors.addEventListener("change", syncWindowTheme);
-  document.getElementById("display-menu").addEventListener("change", saveReadingSize);
+  document.getElementById("display-menu").addEventListener("change", saveReadingPreference);
   document.getElementById("theme-toggle").addEventListener("click", toggleTheme);
 });
 window.addEventListener("storage", (event) => {
-  if (!event.key || event.key === themeKey || event.key === readingSizeKey) restoreDisplayPreferences();
+  if (!event.key || event.key === themeKey || event.key === densityKey || event.key === readingSizeKey || event.key === fontFamilyKey) restoreDisplayPreferences();
 });

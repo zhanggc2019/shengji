@@ -182,15 +182,29 @@ function enableGroupDrop(row, group) {
   });
 }
 
+// setGroupsExpanded preserves the preferred list density across launches.
+function setGroupsExpanded(expanded, remember = false) {
+  $("group-toggle").setAttribute("aria-expanded", String(expanded));
+  $("group-list").hidden = !state.groups.length || !expanded;
+  if (remember) {
+    try { localStorage.setItem("shengji.groupsExpanded", expanded ? "1" : "0"); } catch {}
+  }
+}
+
 // renderGroups keeps drop destinations available even for empty or filtered folders.
 function renderGroups() {
   const list = $("group-list");
   if (skipLibraryRender(list, [state.group, state.groups, state.total])) return;
   const rows = document.createDocumentFragment();
-  list.hidden = !state.groups.length;
-  if (list.hidden) return list.replaceChildren();
+  const toggle = $("group-toggle");
+  toggle.hidden = !state.groups.length;
+  setGroupsExpanded(toggle.getAttribute("aria-expanded") === "true");
+  if (!state.groups.length) return list.replaceChildren();
   const ungrouped = state.total - state.groups.reduce((sum, group) => sum + group.count, 0);
   const groups = [{id: "", name: "全部记录", count: state.total}, {id: "ungrouped", name: "未分组", count: ungrouped}, ...state.groups];
+  const current = groups.find(group => group.id === state.group) || groups[0];
+  $("group-name-current").textContent = current.name;
+  $("group-count").textContent = current.count;
   for (const group of groups) {
     const button = elem("button", undefined, "group-item");
     button.type = "button";
@@ -250,12 +264,20 @@ async function saveGroupEditor() {
     }
   }
   if (meeting) await moveRecord(meeting, target);
-  else await refreshList();
+  else {
+    setGroupsExpanded(true);
+    await refreshList();
+  }
   $("group-dialog").close();
 }
 
 // wireLibrary registers shared folder and confirmation actions once on startup.
 function wireLibrary() {
+  try { setGroupsExpanded(localStorage.getItem("shengji.groupsExpanded") === "1"); } catch {}
+  $("group-toggle").onclick = () => setGroupsExpanded($("group-list").hidden, true);
+  $("group-toggle").ondragenter = () => {
+    if (draggedMeeting) setGroupsExpanded(true);
+  };
   $("create-group").onclick = () => openGroupEditor();
   $("group-target").onchange = updateGroupNameField;
   onSubmit("group-form", saveGroupEditor);

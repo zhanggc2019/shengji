@@ -14,9 +14,11 @@ const fixtureMeeting = "浏览器验收会议"
 // configureProviders selects the local doubles through the same dialog used by operators.
 func configureProviders(t *testing.T, page pw.Page, providerURL string) {
 	dialog := openSettings(t, page)
+	must(t, role(dialog, "button", "录音与会后处理", true).Click())
 	processing := dialog.GetByLabel("会后自动处理")
 	must(t, expect(processing).ToHaveValue(""))
 	selectValue(t, processing, "summary")
+	must(t, role(dialog, "button", "转录模型", true).Click())
 	provider := dialog.GetByLabel("转录服务", pw.LocatorGetByLabelOptions{Exact: pw.Bool(true)})
 	selectValue(t, provider, "sherpa")
 	must(t, expect(dialog.GetByLabel("模型保存位置")).ToBeVisible())
@@ -27,6 +29,7 @@ func configureProviders(t *testing.T, page pw.Page, providerURL string) {
 	must(t, dialog.GetByLabel("转录服务地址").Fill(providerURL))
 	must(t, dialog.GetByLabel("转录模型", pw.LocatorGetByLabelOptions{Exact: pw.Bool(true)}).Fill("whisper-1"))
 	must(t, dialog.GetByLabel("转录 API Key").Fill(fixtureASRKey))
+	must(t, role(dialog, "button", "AI 纪要", true).Click())
 	must(t, dialog.GetByLabel("摘要服务地址").Fill(providerURL))
 	must(t, dialog.GetByLabel("摘要 API Key").Fill(fixtureSummaryKey))
 	must(t, role(dialog, "button", "保存", true).Click())
@@ -56,9 +59,9 @@ func checkSharedWorkspace(t *testing.T, page, peer pw.Page, url, providerURL str
 	must(t, dialog.GetByLabel("音频或视频文件").SetInputFiles(audio))
 	must(t, role(dialog, "button", "导入", true).Click())
 	must(t, expect(role(root, "heading", fixtureMeeting, true)).ToBeVisible())
-	must(t, expect(page.Locator("audio")).ToBeVisible())
+	must(t, expect(page.Locator("#player")).ToBeVisible())
 	must(t, role(peer.Locator("#meeting-list"), "button", fixtureMeeting).Click())
-	must(t, expect(peer.Locator("audio")).ToBeVisible())
+	must(t, expect(peer.Locator("#player")).ToBeVisible())
 	must(t, expect(role(root, "button", "生成转录", true)).ToBeHidden())
 	must(t, expect(page.Locator("#transcript-export")).ToBeHidden())
 	speakerHint := page.Locator("#transcribe-speaker-hint")
@@ -87,6 +90,7 @@ func checkSharedWorkspace(t *testing.T, page, peer pw.Page, url, providerURL str
 		t.Fatalf("transcription request returned %d", job.Status())
 	}
 	checkTimedTextLayout(t, page)
+	checkPlaybackControls(t, page)
 	details := page.Locator("#transcription-history summary")
 	must(t, details.Click())
 	must(t, expect(page.Locator("#transcription-metrics")).ToBeVisible())
@@ -106,7 +110,7 @@ func checkSharedWorkspace(t *testing.T, page, peer pw.Page, url, providerURL str
 	must(t, role(peer.Locator("body"), "tab", "AI 纪要", true).Click())
 	checkSummaryMarkdown(t, peer)
 	export := page.Locator("#export-menu summary")
-	markdown := role(root, "button", "Markdown", true)
+	markdown := role(page.Locator("#full-export"), "button", "Markdown", true)
 	must(t, export.Click())
 	must(t, expect(markdown).ToBeVisible())
 	must(t, page.Keyboard().Press("Escape"))
@@ -137,7 +141,7 @@ func checkSharedWorkspace(t *testing.T, page, peer pw.Page, url, providerURL str
 	must(t, expect(role(page.Locator("#meeting-list"), "button", fixtureMeeting)).ToBeVisible())
 }
 
-// checkSectionDownloads verifies the two independent menus and their attachment names.
+// checkSectionDownloads verifies both sections of the shared export menu and their attachment names.
 func checkSectionDownloads(t *testing.T, page pw.Page) {
 	t.Helper()
 	for _, section := range []struct{ tab, menu, filename string }{
@@ -149,7 +153,7 @@ func checkSectionDownloads(t *testing.T, page pw.Page) {
 		for _, format := range []struct{ label, extension string }{
 			{"Markdown", "md"}, {"HTML", "html"}, {"Word (.docx)", "docx"},
 		} {
-			must(t, menu.Locator("summary").Click())
+			must(t, page.Locator("#export-menu summary").Click())
 			button := role(menu, "button", format.label, true)
 			download, err := page.ExpectDownload(func() error { return button.Click() })
 			must(t, err)
@@ -201,18 +205,33 @@ func checkMeetingReflow(t *testing.T, page pw.Page) {
 		_, err = page.WaitForFunction(`(metrics) => innerWidth === metrics.width && devicePixelRatio === metrics.deviceScaleFactor`, metrics)
 		must(t, err)
 		must(t, role(root, "tab", "转录", true).Click())
+		checkWorkspaceWidth(t, page)
+		if viewport.width == 1920 {
+			context := page.Locator("#reading-context")
+			must(t, expect(context).ToBeVisible())
+			must(t, expect(context).ToContainText("查看完整纪要"))
+			must(t, page.Locator("#context-toggle").Click())
+			must(t, expect(context).ToBeHidden())
+			checkPageCondition(t, page, `() => document.querySelector("#transcript").clientWidth === document.querySelector(".document").clientWidth`)
+			must(t, page.Locator("#context-toggle").Click())
+			must(t, context.Locator("#open-summary").Click())
+			must(t, expect(page.Locator("#summary-panel")).ToBeVisible())
+			must(t, expect(context).ToBeHidden())
+			must(t, page.Locator("#transcript-tab").Click())
+			must(t, expect(context).ToBeVisible())
+			toggle := page.Locator("#sidebar-toggle")
+			must(t, toggle.Click())
+			must(t, expect(page.Locator(".library")).ToBeHidden())
+			checkWorkspaceWidth(t, page)
+			must(t, toggle.Click())
+			must(t, expect(page.Locator(".library")).ToBeVisible())
+			checkWorkspaceWidth(t, page)
+		}
 		checkPageCondition(t, page, `() => {
-			const workspace = document.querySelector("#workspace-content");
-			const detail = document.querySelector("#detail");
 			const row = document.querySelectorAll(".segment")[1];
 			const text = row.querySelector("p").getBoundingClientRect();
 			const edit = row.querySelector(".segment-edit").getBoundingClientRect();
-			const gutter = parseFloat(getComputedStyle(detail).paddingInlineEnd);
-			const workspaceRight = workspace.getBoundingClientRect().left + workspace.clientWidth;
-			const playerRight = document.querySelector("#audio-player").getBoundingClientRect().right;
-			return Math.abs(workspaceRight - gutter - playerRight) < 2 &&
-				Math.abs(edit.left - text.right - parseFloat(getComputedStyle(row).columnGap)) < 2 &&
-				workspace.scrollWidth === workspace.clientWidth;
+			return Math.abs(edit.left - text.right - parseFloat(getComputedStyle(row).columnGap)) < 2;
 		}`)
 		value, err := page.Evaluate(`() => document.querySelectorAll(".segment p")[1].clientHeight`)
 		must(t, err)
@@ -235,6 +254,51 @@ func checkMeetingReflow(t *testing.T, page pw.Page) {
 				summary.querySelector("ol").clientWidth >= Math.min(summary.clientWidth - 1, 1000);
 		}`)
 	}
+}
+
+// checkWorkspaceWidth verifies that the header, player and transcript use the available space on both sides.
+func checkWorkspaceWidth(t *testing.T, page pw.Page) {
+	t.Helper()
+	checkPageCondition(t, page, `() => {
+		const workspace = document.querySelector("#workspace-content");
+		const left = workspace.getBoundingClientRect().left;
+		const right = left + workspace.clientWidth;
+		const bar = getComputedStyle(document.querySelector(".topbar"));
+		const gutter = parseFloat(bar.paddingLeft);
+		return gutter <= 48 && gutter === parseFloat(bar.paddingRight) &&
+			workspace.scrollWidth === workspace.clientWidth &&
+			[".meeting-header", "#player", ".content-toolbar", ".document"].every(selector => {
+				const bounds = document.querySelector(selector).getBoundingClientRect();
+				return Math.abs(bounds.left - left - gutter) < 2 && Math.abs(right - bounds.right - gutter) < 2;
+			});
+	}`)
+}
+
+// checkPlaybackControls checks the keyboard, speed, volume and non-destructive re-transcription flow.
+func checkPlaybackControls(t *testing.T, page pw.Page) {
+	t.Helper()
+	must(t, expect(page.Locator("#play-length")).ToHaveText("00:02"))
+	selectValue(t, page.Locator("#play-rate"), "1.5")
+	checkPageCondition(t, page, `() => document.querySelector("audio").playbackRate === 1.5`)
+	must(t, page.Locator("#play-volume summary").Click())
+	must(t, page.Locator("#play-mute").Click())
+	checkPageCondition(t, page, `() => document.querySelector("audio").muted`)
+	must(t, page.Locator("#play-mute").Click())
+	must(t, page.Keyboard().Press("Escape"))
+	must(t, page.Locator("#play-seek").Press("ArrowRight"))
+	checkPageCondition(t, page, `() => document.querySelector("audio").currentTime > 0`)
+	must(t, page.Locator("#play-seek").Press("Home"))
+	selectValue(t, page.Locator("#play-rate"), "1")
+	must(t, page.Locator("#play-toggle").Click())
+	must(t, expect(page.Locator("#play-toggle")).ToHaveAttribute("aria-label", "暂停播放"))
+	must(t, page.Locator("#play-toggle").Click())
+	must(t, expect(page.Locator("#play-toggle")).ToHaveAttribute("aria-label", "播放"))
+	must(t, expect(page.Locator("#language")).ToBeHidden())
+	must(t, page.Locator("#transcribe-button").Click())
+	must(t, expect(page.Locator("#confirm-dialog #language")).ToBeVisible())
+	must(t, page.Keyboard().Press("Escape"))
+	must(t, expect(page.Locator("#language-slot #language")).ToHaveCount(1))
+	must(t, expect(page.Locator("#transcript .segment").First()).ToBeVisible())
 }
 
 // checkTimedTextLayout keeps adjacent glyphs in normal text flow and verifies seeking still works.
@@ -342,7 +406,7 @@ func checkPinnedPlayback(t *testing.T, page pw.Page) {
 	must(t, err)
 	checkPageCondition(t, page, `() => {
 		const content = document.querySelector('#workspace-content');
-		const player = document.querySelector('#audio-player').getBoundingClientRect();
+		const player = document.querySelector('#player').getBoundingClientRect();
 		const tabs = document.querySelector('.tabs').getBoundingClientRect();
 		return content.scrollTop > 300 && player.top >= content.getBoundingClientRect().top &&
 			player.height > 0 && tabs.top >= player.bottom && tabs.bottom < innerHeight;
@@ -365,14 +429,14 @@ func checkMeetingTools(t *testing.T, page pw.Page) {
 	must(t, page.Locator("#confirm-action").Click())
 	must(t, expect(page.Locator("#markers")).ToBeHidden())
 	must(t, page.Locator("#summary-tab").Click())
-	must(t, page.Locator("#manage-templates").Click())
+	selectValue(t, page.Locator("#summary-template"), "")
 	selectValue(t, page.Locator("#template-list"), "new")
 	must(t, page.Locator("#template-name").Fill("研发周会"))
 	must(t, page.Locator("#template-prompt").Fill("只保留已确认的交付清单。"))
 	must(t, page.Locator("#save-template").Click())
 	must(t, expect(page.Locator("#template-dialog")).ToBeHidden())
 	must(t, expect(page.Locator("#summary-template option:checked")).ToHaveText("研发周会"))
-	must(t, page.Locator("#manage-templates").Click())
+	selectValue(t, page.Locator("#summary-template"), "")
 	must(t, expect(page.Locator("#template-prompt")).ToHaveValue("只保留已确认的交付清单。"))
 	must(t, page.Locator("#remove-template").Click())
 	must(t, page.Locator("#confirm-action").Click())
@@ -541,7 +605,7 @@ func checkShortWorkspace(t *testing.T, browser pw.Browser, url string) {
 	must(t, err)
 	root := page.Locator("body")
 	must(t, expect(role(root, "heading", "另一场会议")).ToBeVisible())
-	settings := role(root, "button", "模型设置", true)
+	settings := role(root, "button", "设置", true)
 	must(t, settings.ScrollIntoViewIfNeeded())
 	must(t, expect(settings).ToBeInViewport(pw.LocatorAssertionsToBeInViewportOptions{Ratio: pw.Float(1)}))
 
@@ -554,7 +618,7 @@ func checkShortWorkspace(t *testing.T, browser pw.Browser, url string) {
 		must(t, role(dialog, "button", "AI 纪要", true).Click())
 		must(t, expect(dialog.Locator("#provider")).ToBeFocused())
 		must(t, expect(dialog.Locator("#provider")).ToBeInViewport())
-		must(t, role(dialog, "button", "转录", true).Click())
+		must(t, role(dialog, "button", "转录模型", true).Click())
 		must(t, expect(dialog.Locator("#asr-provider")).ToBeFocused())
 		selectValue(t, dialog.GetByLabel("转录服务", pw.LocatorGetByLabelOptions{Exact: pw.Bool(true)}), "sherpa")
 		checkPageCondition(t, page, `(() => {
@@ -585,14 +649,14 @@ func checkPageCondition(t *testing.T, page pw.Page, condition string) {
 // checkPalette checks rendered colors, including in the native WebView2 client.
 func checkPalette(t *testing.T, page pw.Page, theme string) {
 	t.Helper()
-	background, sidebar, accent := "rgb(255, 255, 255)", "rgb(246, 246, 251)", "rgb(101, 70, 206)"
+	background, sidebar, accent := "rgb(255, 255, 255)", "rgb(247, 247, 251)", "rgb(101, 70, 206)"
 	if theme == "dark" {
-		background, sidebar, accent = "rgb(32, 32, 36)", "rgb(28, 28, 28)", "rgb(185, 170, 255)"
+		background, sidebar, accent = "rgb(32, 32, 36)", "rgb(27, 27, 34)", "rgb(185, 170, 255)"
 	}
 	must(t, expect(page.Locator("html")).ToHaveAttribute("data-theme", theme))
 	must(t, expect(page.Locator("body")).ToHaveCSS("background-color", background))
 	must(t, expect(page.Locator(".library")).ToHaveCSS("background-color", sidebar))
-	must(t, expect(page.Locator("#empty-new")).ToHaveCSS("background-color", accent))
+	must(t, expect(page.Locator(".empty-actions #quick-live-start")).ToHaveCSS("background-color", accent))
 }
 
 // checkThemes verifies platform independence, saved choices, and the empty-state entries.
@@ -607,7 +671,7 @@ func checkThemes(t *testing.T, page pw.Page, url string) {
 	}
 	root := page.Locator("body")
 	must(t, expect(page.Locator(".brand")).ToHaveText("声记"))
-	must(t, expect(role(root, "heading", "暂无会议", true)).ToBeVisible())
+	must(t, expect(role(root, "heading", "开始第一场会议", true)).ToBeVisible())
 	checkPalette(t, page, "light")
 	must(t, page.EmulateMedia(pw.PageEmulateMediaOptions{ColorScheme: pw.ColorSchemeLight}))
 	checkPalette(t, page, "light")
@@ -651,6 +715,10 @@ func checkLibraryActions(t *testing.T, page, peer pw.Page, url string) {
 	folder := page.Locator("#group-list .library-row").Filter(pw.LocatorFilterOptions{HasText: "验收项目"})
 	must(t, expect(folder).ToBeVisible())
 	must(t, expect(peer.Locator("#group-list")).ToContainText("验收项目"))
+	must(t, page.Locator("#group-toggle").Click())
+	must(t, expect(page.Locator("#group-list")).ToBeHidden())
+	must(t, page.Locator("#group-toggle").Click())
+	must(t, expect(folder).ToBeVisible())
 	must(t, row.Locator(".meeting-item").DragTo(folder.Locator(".group-item")))
 	must(t, expect(folder.Locator("small")).ToHaveText("1"))
 	must(t, expect(peer.Locator("#meeting-list .record-group")).ToHaveText("验收项目"))

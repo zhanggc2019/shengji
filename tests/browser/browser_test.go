@@ -115,6 +115,7 @@ func TestBrowserSmoke(t *testing.T) {
 	checkSettingsDuringRefresh(t, page)
 	checkSharedWorkspace(t, page, peer, url, provider.URL, audio)
 	checkMeetingReflow(t, peer)
+	checkFontSettings(t, peer, cdp != "")
 	checkPinnedPlayback(t, page)
 	checkMeetingTools(t, page)
 	checkNotesDraft(t, page, url)
@@ -123,7 +124,7 @@ func TestBrowserSmoke(t *testing.T) {
 	if *darkShot != "" {
 		must(t, role(page.Locator("body"), "button", "切换到深色主题", true).Click())
 		must(t, expect(page.Locator("html")).ToHaveAttribute("data-theme", "dark"))
-		must(t, expect(page.Locator(".library")).ToHaveCSS("background-color", "rgb(28, 28, 28)"))
+		must(t, expect(page.Locator(".library")).ToHaveCSS("background-color", "rgb(27, 27, 34)"))
 		saveScreenshot(t, page, *darkShot)
 	}
 	checkNarrowWorkspace(t, edge, url)
@@ -370,7 +371,7 @@ func openSettings(t *testing.T, page pw.Page) pw.Locator {
 	t.Helper()
 	_, err := page.WaitForFunction("() => !state.busy", nil)
 	must(t, err)
-	must(t, role(page.Locator("body"), "button", "模型设置", true).Click())
+	must(t, role(page.Locator("body"), "button", "设置", true).Click())
 	dialog := page.Locator("#settings-dialog")
 	must(t, expect(dialog).ToBeVisible())
 	return dialog

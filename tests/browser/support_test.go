@@ -207,6 +207,74 @@ func TestShortcutManagement(t *testing.T) {
 	}
 }
 
+// checkFontSettings verifies the native Windows list or a deterministic browser permission response.
+func checkFontSettings(t *testing.T, page pw.Page, desktop bool) {
+	t.Helper()
+	if !desktop {
+		_, err := page.Evaluate(`() => {
+			window.queryLocalFonts = async () => ["Arial", "Arial", "KaiTi"].map(family => ({family}));
+		}`)
+		must(t, err)
+	}
+	settings := openSettings(t, page)
+	must(t, expect(settings.Locator("#appearance-density")).ToHaveValue("comfort"))
+	selectValue(t, settings.Locator("#appearance-density"), "compact")
+	must(t, expect(settings.Locator("#reading-preview")).ToHaveAttribute("data-density", "compact"))
+	must(t, expect(page.Locator("html")).ToHaveAttribute("data-density", "comfort"))
+	editor := page.Locator("#font-dialog")
+	list, search := editor.GetByLabel("系统字体", pw.LocatorGetByLabelOptions{Exact: pw.Bool(true)}), editor.GetByLabel("搜索系统字体")
+	must(t, role(settings, "button", "字体设置", true).Click())
+	must(t, expect(editor.Locator("#font-status")).ToContainText("本机可用字体"))
+	if !desktop {
+		must(t, expect(list.Locator("option")).ToHaveCount(3))
+		must(t, search.Fill("楷体"))
+		must(t, expect(list).ToHaveValue("KaiTi"))
+	}
+	must(t, search.Fill("no-such-font-12345"))
+	must(t, expect(editor.Locator("#font-save")).ToBeDisabled())
+	must(t, search.Fill("arial"))
+	selectValue(t, list, "Arial")
+	checkPageCondition(t, page, `() => getComputedStyle(document.querySelector("#font-preview")).fontFamily.startsWith("Arial") &&
+		!getComputedStyle(document.body).fontFamily.startsWith("Arial")`)
+	must(t, role(editor, "button", "取消", true).Click())
+	must(t, expect(settings).ToBeVisible())
+	must(t, role(settings, "button", "字体设置", true).Click())
+	must(t, expect(list).ToHaveValue(""))
+	selectValue(t, list, "Arial")
+	must(t, editor.Locator("#font-save").Click())
+	must(t, expect(settings.Locator("#appearance-font")).ToContainText("Arial"))
+	must(t, role(settings, "button", "保存", true).Click())
+	must(t, expect(settings).ToBeHidden())
+	_, err := page.Reload()
+	must(t, err)
+	must(t, expect(page.Locator("#current-font")).ToHaveText("Arial"))
+	must(t, expect(page.Locator("html")).ToHaveAttribute("data-density", "compact"))
+	must(t, expect(page.Locator(".segment p").First()).ToHaveCSS("line-height", "24px"))
+	must(t, expect(page.Locator("#notes")).ToHaveCSS("line-height", "28px"))
+	checkPageCondition(t, page, `() => ["body","#notes","#summary","#caption-lines","#float-text"].every(selector =>
+		getComputedStyle(document.querySelector(selector)).fontFamily.startsWith("Arial"))`)
+	if !desktop {
+		_, err = page.Evaluate(`() => { window.queryLocalFonts = async () => []; }`)
+		must(t, err)
+	}
+	menu := page.Locator("#display-menu")
+	must(t, menu.Locator("summary").Click())
+	must(t, menu.Locator(`[name="density"][value="loose"]`).Check())
+	must(t, expect(page.Locator(".segment p").First()).ToHaveCSS("line-height", "28px"))
+	must(t, menu.Locator(`[name="density"][value="comfort"]`).Check())
+	must(t, expect(page.Locator(".segment p").First()).ToHaveCSS("line-height", "26px"))
+	must(t, role(menu, "button", "字体设置", true).Click())
+	if !desktop {
+		must(t, expect(editor.Locator("#font-status")).ToContainText("允许访问本地字体"))
+	}
+	must(t, expect(list).ToHaveValue("Arial"))
+	must(t, editor.Locator("#font-reset").Click())
+	must(t, editor.Locator("#font-save").Click())
+	must(t, expect(page.Locator("#current-font")).ToHaveText("默认字体"))
+	checkPageCondition(t, page, `() => !localStorage.getItem("shengji.fontFamily") &&
+		!getComputedStyle(document.body).fontFamily.startsWith("Arial")`)
+}
+
 // TestHelpAndUpdates verifies the help menu and release notices with deterministic update responses.
 func TestHelpAndUpdates(t *testing.T) {
 	if *binaryPath == "" {

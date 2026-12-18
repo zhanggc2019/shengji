@@ -293,7 +293,10 @@ function renderLibraryState() {
   $("search").disabled = !state.initialized;
   $("empty").hidden = !showIntro;
   $("library-actions").hidden = !state.meeting;
-  const title = state.hasMeetings ? "记录下一场会议" : "暂无会议";
+  const quick = $("quick-live");
+  const actions = document.querySelector(showIntro ? ".empty-actions" : ".topbar-actions");
+  if (quick.parentNode !== actions) actions.prepend(quick);
+  const title = state.hasMeetings ? "记录下一场会议" : "开始第一场会议";
   if ($("empty-title").textContent !== title) $("empty-title").textContent = title;
 }
 
@@ -365,11 +368,11 @@ function showPanel(name) {
     const tab = $(panel + "-tab");
     $(panel + "-panel").hidden = !selected;
     $(panel + "-actions").hidden = !selected;
-    const exports = $(panel + "-export");
-    if (!selected && exports) exports.open = false;
     tab.setAttribute("aria-selected", String(selected));
     tab.tabIndex = selected ? 0 : -1;
   }
+  updateReadingContext();
+  updateMeetingStatus();
 }
 
 // navigatePanels follows standard keyboard navigation for a horizontal tab list.
@@ -393,7 +396,7 @@ function renderJob(kind, target) {
   const text = job && {
     queued: label + "已排队",
     running: kind === "transcription" ? "正在转录…" : "正在生成纪要…",
-    completed: label + "已完成",
+    completed: "",
     cancelled: label + "已取消",
     reverted: "已恢复上一版",
     failed: label + "失败" + (job.error ? "：" + job.error : ""),
@@ -501,7 +504,7 @@ function renderMeeting(meeting) {
   document.querySelector(".tabs").hidden = transcriptOnly;
   if (transcriptOnly) showPanel("transcript");
   const audioURL = playbackURL();
-  player.hidden = !meeting.has_audio;
+  $("player").hidden = !meeting.has_audio;
   $("download-audio").hidden = !meeting.has_audio;
   if (meeting.has_audio) {
     if (player.getAttribute("src") !== audioURL) player.src = audioURL;
@@ -518,8 +521,10 @@ function renderMeeting(meeting) {
   renderSegments(meeting.segments || []);
   renderMarks(meeting);
   renderSummary(meeting.summary_html, meeting.summary);
+  renderReadingContext();
   renderJob("transcription", "transcribe-status");
   renderJob("summary", "summary-status");
+  updateMeetingStatus();
   renderJobActions(meeting);
   renderTranscriptionTask();
   renderControls();
@@ -657,13 +662,13 @@ function renderControls() {
   const summaryExport = $("summary-export");
   transcriptExport.hidden = !hasTranscript;
   summaryExport.hidden = !hasSummary;
-  if (transcriptExport.hidden) transcriptExport.open = false;
-  if (summaryExport.hidden) summaryExport.open = false;
   const hasDocument = Boolean(hasTranscript || meeting?.summary || meeting?.notes);
   exportMenu.hidden = !(hasAudio || hasDocument);
   if (exportMenu.hidden) exportMenu.open = false;
-  for (const button of exportMenu.querySelectorAll('[data-export]:not([data-export="json"])')) button.hidden = !hasDocument;
+  for (const button of $("full-export").querySelectorAll('[data-export]:not([data-export="json"])')) button.hidden = !hasDocument;
   $("language").hidden = !hasAudio || needsModel;
+  $("language-slot").hidden = $("language").hidden || hasTranscript;
+  $("speaker-slot").hidden = hasTranscript || !$("speaker-options").querySelector(":scope > :not([hidden])");
   $("transcribe-button").hidden = !hasAudio || needsModel;
   $("transcribe-button").disabled = state.busy || pending || owns;
   $("transcribe-settings").disabled = state.busy;
@@ -825,7 +830,7 @@ function renderSummary(html, markdown) {
 // seek plays from a transcription timestamp when a recording is available.
 function seek(seconds) {
   const player = $("audio-player");
-  if (player.hidden || player.readyState === 0) return;
+  if ($("player").hidden || player.readyState === 0) return;
   player.currentTime = seconds;
   player.play().catch(() => {});
 }
@@ -967,17 +972,13 @@ async function openSettings(focusModel = false) {
   $("credentials-notice").hidden = Boolean(config.credentials?.can_manage);
   $("after-recording").disabled = !config.credentials?.can_manage;
   describeProcessing();
+  delete form.dataset.modelChanged;
+  delete form.dataset.appearanceChanged;
+  loadAppearance();
+  showSettingsSection(focusModel ? "transcription-settings" : "appearance", false);
   $("settings-dialog").showModal();
-  focusSettingsSection(focusModel && !$("asr-local-model").hidden ? $("asr-local-model") : $("asr-provider"));
+  if (focusModel) ($("asr-local-model").hidden ? $("asr-provider") : $("asr-local-model")).focus();
   notify("");
-}
-
-// focusSettingsSection keeps the section heading in view when navigating the single-column form.
-function focusSettingsSection(field) {
-  const content = field.closest(".settings-content");
-  const section = field.closest("fieldset");
-  content.scrollTop += section.getBoundingClientRect().top - content.getBoundingClientRect().top - 4;
-  field.focus();
 }
 
 // updateASRSettings switches between HTTP connection fields and the local model directory.
@@ -1606,13 +1607,17 @@ function toggleSidebar() {
 function syncToolbarInset() {
   const toolbar = document.querySelector(".meeting-toolbar");
   const height = getComputedStyle(toolbar).position === "sticky" ? toolbar.offsetHeight : 0;
-  $("workspace-content").style.scrollPaddingBlockStart = (height + 4) + "px";
+  $("workspace-content").style.setProperty("--toolbar-height", (height + 4) + "px");
+  $("workspace-content").style.scrollPaddingBlockStart = "var(--toolbar-height)";
 }
 
 // wireEvents binds the shared browser UI to the local Go API.
 function wireEvents() {
   wireLibrary();
   wireOnline();
+  wireFontSettings();
+  wireWorkspace();
+  wirePlayer();
   new ResizeObserver(syncToolbarInset).observe(document.querySelector(".meeting-toolbar"));
   window.addEventListener("resize", syncToolbarInset);
   $("new-button").onclick = $("empty-new").onclick = () => openMeetingDialog();
@@ -1652,9 +1657,7 @@ function wireEvents() {
     if ($("import-file").disabled) event.preventDefault();
   });
   $("settings-button").onclick = () => run(openSettings);
-  for (const button of document.querySelectorAll("[data-settings-target]")) {
-    button.onclick = () => focusSettingsSection($(button.dataset.settingsTarget));
-  }
+
   $("transcribe-settings").onclick = () => run(() => openSettings(true));
   $("asr-provider").onchange = () => updateASRSettings(true);
   $("asr-local-model").onchange = updateLocalModelHelp;
@@ -1710,6 +1713,14 @@ function wireEvents() {
     const draft = state.meeting.live_count && !state.meeting.transcription_source;
     const message = draft ? "转录成功后会替换当前校对内容并清空已有纪要。实时初稿仍可单独查看。" :
       "成功后将替换原文、已校对的发言人和 AI 纪要。录音、笔记和重点会保留。";
+    const options = $("retranscribe-options");
+    options.hidden = false;
+    options.append($("language"), $("speaker-options"));
+    $("confirm-dialog").addEventListener("close", () => {
+      options.hidden = true;
+      $("language-slot").append($("language"));
+      $("speaker-slot").append($("speaker-options"));
+    }, {once: true});
     confirmRemoval(draft ? "生成正式原文" : "重新转录", message, async () => {
       if (id === state.id) await startJob("transcription");
     });
@@ -1734,7 +1745,8 @@ function wireEvents() {
     button.onclick = () => {
       const menu = button.closest("details");
       const query = new URLSearchParams({format: button.dataset.export});
-      if (menu.dataset.exportPart) query.set("part", menu.dataset.exportPart);
+      const part = button.closest("[data-export-part]")?.dataset.exportPart;
+      if (part) query.set("part", part);
       const link = elem("a");
       link.href = pathFor() + "/export?" + query;
       link.download = "";
@@ -1776,6 +1788,14 @@ function wireEvents() {
     renderMeeting(meeting);
   });
   onSubmit("settings-form", async (form) => {
+    if (form.dataset.appearanceChanged) {
+      saveAppearance();
+      delete form.dataset.appearanceChanged;
+    }
+    if (!form.dataset.modelChanged) {
+      $("settings-dialog").close();
+      return;
+    }
     const config = Object.fromEntries(new FormData(form));
     const previous = state.savedModelSettings;
     config.meeting_watch = $("settings-watch").checked;

@@ -13,7 +13,9 @@ async function refreshTemplates(preferred) {
     if (list.some(template => template.id === target)) input.value = target;
   }
   $("template-list").append(new Option("＋ 新建模板", "new"));
+  select.dataset.selected = select.value;
   select.title = select.selectedOptions[0].text;
+  select.append(new Option("管理模板…", ""));
 }
 
 // fillTemplate treats built-ins as starting points for personal templates.
@@ -28,12 +30,20 @@ function fillTemplate() {
 // wireTemplates persists template edits separately from model settings and job history.
 function wireTemplates() {
   void refreshTemplates().catch(error => notify(error.message));
-  $("summary-template").onchange = event => {event.target.title = event.target.selectedOptions[0].text;};
-  $("manage-templates").onclick = () => run(async () => {
-    await refreshTemplates();
-    fillTemplate();
-    $("template-dialog").showModal();
-  });
+  $("summary-template").onchange = event => {
+    const select = event.target;
+    if (select.value) {
+      select.dataset.selected = select.value;
+      select.title = select.selectedOptions[0].text;
+      return;
+    }
+    select.value = select.dataset.selected;
+    run(async () => {
+      await refreshTemplates();
+      fillTemplate();
+      $("template-dialog").showModal();
+    });
+  };
   $("template-list").onchange = fillTemplate;
   onSubmit("template-form", async () => {
     const selected = summaryTemplates.find(t => t.id === $("template-list").value);

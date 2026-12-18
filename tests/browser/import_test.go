@@ -80,7 +80,7 @@ func checkBatchImport(t *testing.T, page pw.Page, audio pw.InputFile, video []by
 		entry := role(library, "button", "批量视频")
 		must(t, expect(entry).ToHaveCount(1))
 		must(t, entry.Click())
-		must(t, expect(page.Locator("audio")).ToBeVisible())
+		must(t, expect(page.Locator("#player")).ToBeVisible())
 		must(t, role(root, "button", "生成转录", true).Click())
 		must(t, expect(role(root, "button", "发布", true)).ToBeVisible())
 	}
@@ -202,6 +202,7 @@ func checkPureTranscript(t *testing.T, page pw.Page, audio pw.InputFile) {
 // checkModelChoices verifies the fixed path, download status and saved model selection.
 func checkModelChoices(t *testing.T, page pw.Page) {
 	dialog := openSettings(t, page)
+	must(t, role(dialog, "button", "转录模型", true).Click())
 	provider := dialog.GetByLabel("转录服务", pw.LocatorGetByLabelOptions{Exact: pw.Bool(true)})
 	selectValue(t, provider, "sherpa")
 	model := dialog.GetByLabel("转录模型", pw.LocatorGetByLabelOptions{Exact: pw.Bool(true)})
@@ -269,6 +270,7 @@ func checkModelChoices(t *testing.T, page pw.Page) {
 	must(t, expect(page.Locator("#active-asr")).ToContainText("离线 · Qwen3-ASR 0.6B"))
 	must(t, expect(page.Locator("#transcribe-speaker-hint")).ToBeHidden())
 	openSettings(t, page)
+	must(t, role(dialog, "button", "转录模型", true).Click())
 	must(t, expect(model).ToHaveValue("qwen3-asr"))
 	remove := role(dialog, "button", "卸载模型", true)
 	confirm := page.Locator("#confirm-dialog")
@@ -323,6 +325,7 @@ func checkSummaryChoices(t *testing.T, page pw.Page, url string) {
 		{"ark", "", "ep-fixture"},
 	} {
 		dialog := openSettings(t, page)
+		must(t, role(dialog, "button", "AI 纪要", true).Click())
 		selectValue(t, dialog.GetByLabel("摘要服务", pw.LocatorGetByLabelOptions{Exact: pw.Bool(true)}), entry.provider)
 		address := dialog.GetByLabel("摘要服务地址")
 		if entry.base == "" {
@@ -366,6 +369,7 @@ func checkSummaryChoices(t *testing.T, page pw.Page, url string) {
 		}
 	}
 	dialog := openSettings(t, page)
+	must(t, role(dialog, "button", "AI 纪要", true).Click())
 	must(t, expect(dialog.GetByLabel("摘要模型", pw.LocatorGetByLabelOptions{Exact: pw.Bool(true)})).ToHaveValue("ep-fixture"))
 	must(t, expect(dialog.GetByLabel("摘要 API Key")).ToHaveValue(""))
 	must(t, expect(dialog.Locator("#llm-key-help")).ToContainText("已保存"))
@@ -373,6 +377,7 @@ func checkSummaryChoices(t *testing.T, page pw.Page, url string) {
 	must(t, role(dialog, "button", "保存", true).Click())
 	must(t, expect(dialog).ToBeHidden())
 	dialog = openSettings(t, page)
+	must(t, role(dialog, "button", "AI 纪要", true).Click())
 	must(t, expect(dialog.GetByLabel("清除已保存的摘要密钥")).ToBeHidden())
 	// The shortened label must still round-trip the original OpenAI-compatible settings.
 	selectValue(t, dialog.Locator("#provider"), "openai")
@@ -381,6 +386,7 @@ func checkSummaryChoices(t *testing.T, page pw.Page, url string) {
 	must(t, role(dialog, "button", "保存", true).Click())
 	must(t, expect(dialog).ToBeHidden())
 	dialog = openSettings(t, page)
+	must(t, role(dialog, "button", "AI 纪要", true).Click())
 	must(t, expect(dialog.Locator("#provider")).ToHaveValue("openai"))
 	must(t, expect(dialog.Locator("#summary-legacy")).ToBeHidden())
 	must(t, expect(dialog.GetByLabel("摘要服务地址")).ToHaveValue(url))

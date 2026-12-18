@@ -89,6 +89,8 @@ func (session *desktopSession) handleDesktopMessage(window application.Window, m
 		return
 	}
 	switch message {
+	case "shengji:fonts:list":
+		go session.publishSystemFonts()
 	case "shengji:theme:light", "shengji:theme:dark", "shengji:theme:contrast":
 		setWindowTheme(windows.HWND(uintptr(window.NativeWindow())), strings.TrimPrefix(message, "shengji:theme:"))
 	case "shengji:captions:open":

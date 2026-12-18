@@ -49,7 +49,7 @@ function updateShortcutDraft() {
   $("shortcut-info").textContent = {
     global: "保存时检查 Windows 快捷键占用情况。全局快捷键可直接开始录音。",
     window: desktopBridge ? "仅主窗口在前台时响应，切到其他应用后不会启动录音。" : "保存在当前浏览器中。浏览器或系统已占用的组合可能无法使用。",
-    off: "仍可点击顶部「实时转录」启动。重新启用后可沿用当前组合。",
+    off: "仍可点击「实时转录」启动。重新启用后可沿用当前组合。",
   }[scope];
   shortcutError("");
 }
